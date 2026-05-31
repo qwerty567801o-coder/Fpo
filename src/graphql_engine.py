@@ -281,54 +281,85 @@ class GraphQLEngine:
     async def auto_fetch_fb_dtsg(self) -> Optional[str]:
         """Auto-fetch the fb_dtsg CSRF token from Facebook.
         
-        Loads facebook.com with the session cookies and extracts fb_dtsg
-        from the HTML/script data. This eliminates the need for users
-        to manually find this token.
-        
-        Returns:
-            The fb_dtsg token string, or None if extraction fails.
+        Tries multiple pages and regex patterns to find the token.
         """
+        import re
         log.info("🔑 Auto-fetching fb_dtsg token from Facebook...")
-        try:
-            headers = get_base_headers(user_agent=self._user_agent)
-            response = await self._client.get(
-                "https://www.facebook.com/",
-                headers=headers,
-            )
-            
-            if response.status_code != 200:
-                log.warning(f"Failed to fetch Facebook homepage: HTTP {response.status_code}")
-                return None
-            
-            text = response.text
-            import re
-            
-            # Method 1: DTSGInitData (most reliable)
-            dtsg_patterns = [
-                r'"DTSGInitData"\s*,\s*\[\]\s*,\s*\{"token"\s*:\s*"([^"]+)"',
-                r'"DTSGInitialData"\s*,\s*\[\]\s*,\s*\{"token"\s*:\s*"([^"]+)"',
-                r'"dtsg"\s*:\s*\{"token"\s*:\s*"([^"]+)"',
-                r'"fb_dtsg"\s*:\s*"([^"]+)"',
-                r'name="fb_dtsg"\s+value="([^"]+)"',
-                r'"token"\s*:\s*"([A-Za-z0-9_:%-]+)"',
-            ]
-            
-            for pattern in dtsg_patterns:
-                match = re.search(pattern, text)
-                if match:
-                    token = match.group(1)
-                    # fb_dtsg tokens are usually 20+ chars and contain specific patterns
-                    if len(token) > 10 and not token.isdigit():
-                        log.info(f"✅ Auto-fetched fb_dtsg token ({len(token)} chars)")
-                        self.fb_dtsg = token
-                        return token
-            
-            log.warning("⚠️ Could not find fb_dtsg in Facebook page")
-            return None
-            
-        except Exception as e:
-            log.error(f"Error auto-fetching fb_dtsg: {e}")
-            return None
+
+        # All known patterns for fb_dtsg in Facebook HTML/JS
+        dtsg_patterns = [
+            # Modern Facebook (2024+) — token in require/define calls
+            r'\["DTSGInitData",\[\],\{"token":"([^"]+)"',
+            r'\["DTSGInitialData",\[\],\{"token":"([^"]+)"',
+            r'"DTSGInitData",\[\],\{"token":"([^"]+)"',
+            r'"DTSGInitialData",\[\],\{"token":"([^"]+)"',
+            # DTSG in various JSON structures
+            r'"dtsg":\{"token":"([^"]+)"',
+            r'"dtsg_ag":\{"token":"([^"]+)"',
+            r'"fb_dtsg":"([^"]+)"',
+            # HTML form field
+            r'name="fb_dtsg"\s+value="([^"]+)"',
+            r'name="fb_dtsg"[^>]*value="([^"]+)"',
+            r'"fb_dtsg"\s*,\s*"([^"]+)"',
+            # Broader fallbacks
+            r'"DTSG"[^}]*"token":"([^"]+)"',
+            r'dtsg.*?"token":"([^"]+)"',
+        ]
+
+        # Try multiple Facebook pages — different pages embed fb_dtsg differently
+        urls_to_try = [
+            "https://www.facebook.com/",
+            "https://m.facebook.com/",
+            "https://www.facebook.com/settings",
+            "https://www.facebook.com/profile.php",
+        ]
+
+        for url in urls_to_try:
+            try:
+                headers = get_base_headers(user_agent=self._user_agent)
+                response = await self._client.get(url, headers=headers)
+
+                if response.status_code != 200:
+                    log.debug(f"  Skipping {url}: HTTP {response.status_code}")
+                    continue
+
+                text = response.text
+
+                # Try all patterns
+                for pattern in dtsg_patterns:
+                    matches = re.findall(pattern, text)
+                    for token in matches:
+                        # fb_dtsg tokens: typically 20-80 chars, start with letters
+                        # like "AQHF...", "NAcj...", contain alphanumeric, :, -, _
+                        if (
+                            len(token) > 10
+                            and not token.isdigit()
+                            and not token.startswith("http")
+                            and "DOCTYPE" not in token
+                        ):
+                            log.info(
+                                f"✅ Auto-fetched fb_dtsg token "
+                                f"({len(token)} chars) from {url}"
+                            )
+                            self.fb_dtsg = token
+                            return token
+
+                log.debug(f"  No fb_dtsg found in {url} ({len(text)} bytes)")
+
+            except Exception as e:
+                log.debug(f"  Error fetching {url}: {e}")
+                continue
+
+        # If we get here, log a debug snippet to help troubleshoot
+        log.warning("⚠️ Could not find fb_dtsg in any Facebook page")
+        log.info(
+            "💡 Tip: Get fb_dtsg manually:\n"
+            "   1. Open Facebook in Chrome → press F12\n"
+            "   2. Go to Console tab\n"
+            "   3. Paste: require('DTSGInitData').token\n"
+            "   4. Copy the result and paste it in the fb_dtsg input field"
+        )
+        return None
 
     def get_stats(self) -> dict:
         """Return engine statistics."""
