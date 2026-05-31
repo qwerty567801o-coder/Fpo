@@ -1,0 +1,50 @@
+{
+  "actorSpecification": 1,
+  "name": "facebook-posts-scraper",
+  "title": "Facebook Posts Scraper (Unlimited)",
+  "description": "Scrape Facebook posts from pages, groups, and profiles (including private) with no limit. Downloads photos in high resolution, exports to Excel with multi-sheet support. Uses random cooldowns to avoid detection.",
+  "version": "1.0.0",
+  "buildTag": "latest",
+  "dockerfile": "../Dockerfile",
+  "input": "./input_schema.json",
+  "storages": {
+    "dataset": {
+      "actorSpecification": 1,
+      "title": "Facebook Posts",
+      "views": {
+        "posts": {
+          "title": "Posts",
+          "transformation": {
+            "fields": [
+              "post_id",
+              "post_url",
+              "author_name",
+              "text",
+              "created_at",
+              "reaction_count",
+              "comment_count",
+              "share_count",
+              "photo_count",
+              "video_count",
+              "media_urls",
+              "source_type",
+              "source_name"
+            ]
+          },
+          "display": {
+            "component": "table",
+            "properties": {
+              "post_id": { "label": "Post ID", "format": "text" },
+              "author_name": { "label": "Author", "format": "text" },
+              "text": { "label": "Post Text", "format": "text" },
+              "created_at": { "label": "Created", "format": "text" },
+              "reaction_count": { "label": "Reactions", "format": "number" },
+              "comment_count": { "label": "Comments", "format": "number" },
+              "share_count": { "label": "Shares", "format": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

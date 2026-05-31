@@ -1,0 +1,119 @@
+{
+  "title": "Facebook Posts Scraper Input",
+  "description": "Configure the Facebook Posts Scraper to extract posts from pages, groups, and profiles.",
+  "type": "object",
+  "schemaVersion": 1,
+  "required": ["targetUrl", "cookies", "fbDtsg"],
+  "properties": {
+    "targetUrl": {
+      "title": "Facebook URL",
+      "type": "string",
+      "description": "URL of the Facebook page, group, or profile to scrape. Works with private content if your cookies have access.\n\nExamples:\n• Page: https://www.facebook.com/pagename\n• Group: https://www.facebook.com/groups/123456\n• Profile: https://www.facebook.com/profile.php?id=123456",
+      "editor": "textfield",
+      "prefill": "https://www.facebook.com/",
+      "sectionCaption": "Target",
+      "sectionDescription": "Which Facebook page, group, or profile to scrape"
+    },
+    "cookies": {
+      "title": "Facebook Cookies",
+      "type": "string",
+      "description": "Your Facebook session cookies. Required for authenticated access.\n\nHow to get cookies:\n1. Open Facebook in Chrome\n2. Press F12 → Application tab → Cookies → www.facebook.com\n3. Copy the values of: c_user, xs, datr, fr\n4. Paste as: c_user=VALUE; xs=VALUE; datr=VALUE; fr=VALUE\n\nAlternatively, paste the entire cookie string from a Network request.",
+      "editor": "textarea",
+      "isSecret": true,
+      "sectionCaption": "Authentication",
+      "sectionDescription": "Facebook session credentials (required for access to content)"
+    },
+    "fbDtsg": {
+      "title": "fb_dtsg Token",
+      "type": "string",
+      "description": "Facebook CSRF protection token.\n\nHow to find it:\n1. Open Facebook in Chrome\n2. Press F12 → Network tab\n3. Refresh the page or click anything\n4. Filter requests to 'graphql'\n5. Click any POST request → Payload tab\n6. Look for 'fb_dtsg' in the form data",
+      "editor": "textfield",
+      "isSecret": true
+    },
+    "maxPosts": {
+      "title": "Maximum Posts",
+      "type": "integer",
+      "description": "Maximum number of posts to scrape. Set to 0 for unlimited scraping.",
+      "default": 0,
+      "minimum": 0,
+      "sectionCaption": "Scraping Options",
+      "sectionDescription": "Configure what and how much to scrape"
+    },
+    "includeComments": {
+      "title": "Include Comments",
+      "type": "boolean",
+      "description": "Also scrape all comments and replies for each post. This significantly increases scraping time.",
+      "default": false
+    },
+    "includeMedia": {
+      "title": "Include Media",
+      "type": "boolean",
+      "description": "Extract photo and video URLs from posts. For albums with 5+ photos, fetches all images via linked-list traversal.",
+      "default": true
+    },
+    "skipReels": {
+      "title": "Skip Reels/Videos",
+      "type": "boolean",
+      "description": "Skip reel and video-only posts (only scrape text/photo posts).",
+      "default": true
+    },
+    "minBatchSize": {
+      "title": "Min Batch Size",
+      "type": "integer",
+      "description": "Minimum number of posts to scrape before triggering a random cooldown.",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20,
+      "sectionCaption": "Anti-Detection",
+      "sectionDescription": "Random cooldown settings to avoid Facebook's movement detector. After scraping a random number of posts (between min and max batch), the actor pauses for a random duration."
+    },
+    "maxBatchSize": {
+      "title": "Max Batch Size",
+      "type": "integer",
+      "description": "Maximum number of posts to scrape before triggering a random cooldown.",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 50
+    },
+    "minCooldownSeconds": {
+      "title": "Min Cooldown (seconds)",
+      "type": "number",
+      "description": "Minimum random cooldown duration in seconds.",
+      "default": 3,
+      "minimum": 1,
+      "maximum": 60
+    },
+    "maxCooldownSeconds": {
+      "title": "Max Cooldown (seconds)",
+      "type": "number",
+      "description": "Maximum random cooldown duration in seconds.",
+      "default": 15,
+      "minimum": 1,
+      "maximum": 120
+    },
+    "proxyUrl": {
+      "title": "Proxy URL",
+      "type": "string",
+      "description": "Custom proxy URL. Format: http://user:pass@host:port. Leave empty for direct connection.",
+      "editor": "textfield",
+      "isSecret": true
+    },
+    "excelExport": {
+      "title": "Export to Excel",
+      "type": "boolean",
+      "description": "Generate an Excel (.xlsx) file with all scraped data. Saved to the key-value store.",
+      "default": true,
+      "sectionCaption": "Export Options",
+      "sectionDescription": "Configure how results are exported"
+    },
+    "excelPhotoMode": {
+      "title": "Excel Photo Mode",
+      "type": "string",
+      "description": "How to include photos in the Excel file.",
+      "default": "hyperlinks",
+      "enum": ["hyperlinks", "none"],
+      "enumTitles": ["Clickable URL Links", "No Photos"],
+      "editor": "select"
+    }
+  }
+}
