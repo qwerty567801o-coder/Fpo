@@ -139,6 +139,9 @@ class GraphQLEngine:
                 # Success — parse response
                 self.proxy_manager.on_success()
                 parsed = parse_fb_response(response.text)
+                if not parsed:
+                    log.warning(f"  ⚠️ Facebook API returned 200 OK but parse_fb_response found no data.")
+                    log.warning(f"  📝 Response text snippet: {response.text[:1000]}")
                 return parsed
 
             except httpx.ProxyError as e:
