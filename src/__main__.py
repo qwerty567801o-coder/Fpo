@@ -1,8 +1,9 @@
 """Facebook Posts Scraper — Apify Actor entry point.
 
-Scrapes Facebook posts from pages, groups, and profiles (including private)
-with no limit. Uses GraphQL API for maximum speed and reliability.
-Features random cooldowns to avoid detection.
+Scrapes ALL Facebook posts from pages, groups, and profiles (including private)
+with no limit. Extracts every detail: type, audience, media (photos/videos/reels/
+live/GIFs), URLs, feeling/activity, location, tagged people, life events, polls,
+events, shared posts. Uses random cooldowns to avoid detection.
 """
 
 from __future__ import annotations
@@ -23,7 +24,6 @@ from .rate_limiter import RateLimiter
 from .excel_exporter import ExcelExporter
 from .response_parser import parse_target_url, parse_cookies
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(message)s",
@@ -46,12 +46,10 @@ async def main() -> None:
         max_posts = actor_input.get("maxPosts", 0)
         include_comments = actor_input.get("includeComments", False)
         include_media = actor_input.get("includeMedia", True)
-        media_quality = actor_input.get("mediaQuality", "high")
         min_cooldown = actor_input.get("minCooldownSeconds", 3)
         max_cooldown = actor_input.get("maxCooldownSeconds", 15)
         min_batch = actor_input.get("minBatchSize", 1)
         max_batch = actor_input.get("maxBatchSize", 5)
-        skip_reels = actor_input.get("skipReels", True)
         proxy_url = actor_input.get("proxyUrl", "").strip() or None
         excel_export = actor_input.get("excelExport", True)
         excel_photo_mode = actor_input.get("excelPhotoMode", "hyperlinks")
@@ -89,11 +87,8 @@ async def main() -> None:
         # =================================================================
         # 2. Initialize Components
         # =================================================================
-
-        # Proxy
         proxy_manager = ProxyManager(proxy_url=proxy_url)
 
-        # Rate limiter
         rate_limiter = RateLimiter(
             min_batch=min_batch,
             max_batch=max_batch,
@@ -101,14 +96,13 @@ async def main() -> None:
             max_delay=max_cooldown,
         )
 
-        # GraphQL engine
         engine = GraphQLEngine(
             cookies=cookies,
             fb_dtsg=fb_dtsg,
             proxy_manager=proxy_manager,
         )
 
-        # Resolve entity ID if needed (vanity URLs)
+        # Resolve entity ID if needed
         if not entity_id.isdigit():
             log.info(f"🔍 Resolving vanity URL to numeric ID...")
             resolved_id = await engine.resolve_entity_id(cleaned_url)
@@ -120,13 +114,11 @@ async def main() -> None:
                     f"⚠️ Could not resolve numeric ID. Trying with '{entity_id}' directly..."
                 )
 
-        # Excel exporter
         excel_exporter = ExcelExporter(photo_mode=excel_photo_mode) if excel_export else None
 
         # =================================================================
-        # 3. Scrape Posts
+        # 3. Scrape ALL Posts
         # =================================================================
-
         scraper = PostScraper(
             graphql_engine=engine,
             rate_limiter=rate_limiter,
@@ -134,21 +126,18 @@ async def main() -> None:
             entity_id=entity_id,
             include_comments=include_comments,
             include_media=include_media,
-            skip_reels=skip_reels,
         )
 
         all_posts = []
 
         async def on_post_scraped(post, total, limit):
-            """Callback for each scraped post — push to dataset immediately."""
+            """Callback — push to dataset + add to Excel immediately."""
             all_posts.append(post)
             await Actor.push_data(post.to_dataset_dict())
 
-            # Add to Excel
             if excel_exporter:
                 excel_exporter.add_post(post)
 
-            # Update status
             limit_str = str(limit) if limit > 0 else "∞"
             await Actor.set_status_message(
                 f"Scraped {total}/{limit_str} posts from {scraper.get_source_name() or target_type}"
@@ -162,21 +151,18 @@ async def main() -> None:
         # =================================================================
         # 4. Export to Excel
         # =================================================================
-
         if excel_exporter and all_posts:
             log.info(f"\n📊 Generating Excel file...")
 
-            # Add comments sheet if applicable
             if include_comments:
                 excel_exporter.add_comments_sheet(all_posts)
 
-            # Save to key-value store
             excel_bytes = excel_exporter.save_to_bytes()
             source_name = scraper.get_source_name() or entity_id
             safe_name = "".join(
                 c for c in source_name if c.isalnum() or c in (" ", "-", "_")
             ).strip() or "facebook_posts"
-            
+
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             filename = f"{safe_name}_{timestamp}.xlsx"
 
@@ -194,21 +180,24 @@ async def main() -> None:
         # =================================================================
         # 5. Final Stats
         # =================================================================
-
         stats = scraper.get_stats()
         engine_stats = engine.get_stats()
         proxy_stats = proxy_manager.get_stats()
+        media_stats = stats["media"]
 
         log.info(
             f"\n{'='*60}\n"
             f"📊 FINAL STATISTICS\n"
             f"{'='*60}\n"
             f"  Posts scraped:     {stats['total_scraped']}\n"
-            f"  Posts skipped:     {stats['total_skipped']}\n"
             f"  Source:            {stats['source_name']}\n"
             f"  Target type:       {stats['target_type']}\n"
-            f"  Photos extracted:  {stats['media']['total_photos_extracted']}\n"
-            f"  Videos extracted:  {stats['media']['total_videos_extracted']}\n"
+            f"  Photos:            {media_stats['total_photos']}\n"
+            f"  Videos:            {media_stats['total_videos']}\n"
+            f"  Reels:             {media_stats['total_reels']}\n"
+            f"  Live videos:       {media_stats['total_live_videos']}\n"
+            f"  GIFs:              {media_stats['total_gifs']}\n"
+            f"  Total media:       {media_stats['total_media']}\n"
             f"  API requests:      {engine_stats['total_requests']}\n"
             f"  Success rate:      {engine_stats['success_rate']}\n"
             f"  Blocks detected:   {proxy_stats['blocks_detected']}\n"
@@ -227,5 +216,4 @@ async def main() -> None:
             f"Done! Scraped {stats['total_scraped']} posts from {stats['source_name']}"
         )
 
-        # Close engine
         await engine.close()

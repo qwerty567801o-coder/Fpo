@@ -1,9 +1,10 @@
-"""Multi-sheet Excel exporter with photo support.
+"""Multi-sheet Excel exporter with full post data support.
 
-Exports scraped post data to Excel format with:
+Exports ALL scraped post data to Excel format with:
 - Auto-sheet splitting when rows exceed Excel's 1,048,576 limit
-- Photo URLs as clickable hyperlinks or embedded thumbnails
+- Photo/media URLs as clickable hyperlinks
 - Formatted headers with auto-column-width
+- All post types, audience, feeling/activity, location, tags, etc.
 - Optional comments sub-sheet
 """
 
@@ -18,7 +19,7 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
 from .constants import EXCEL_MAX_ROWS_PER_SHEET, EXCEL_SHEET_PREFIX
-from .models import PostData, EXCEL_HEADERS
+from .models import PostData, CommentData, EXCEL_HEADERS
 
 log = logging.getLogger(__name__)
 
@@ -40,27 +41,17 @@ class ExcelExporter:
     """Exports Facebook post data to Excel with multi-sheet support."""
 
     def __init__(self, photo_mode: str = "hyperlinks"):
-        """
-        Args:
-            photo_mode: How to handle photos in Excel.
-                - "hyperlinks": Photo URLs as clickable links
-                - "embedded": Download and embed thumbnails (slower)
-                - "none": No photos in Excel
-        """
         self.photo_mode = photo_mode
         self._workbook = Workbook()
         self._current_sheet = None
         self._current_sheet_num = 1
         self._current_row = 0
         self._total_rows = 0
-
-        # Initialize first sheet
         self._init_sheet()
 
     def _init_sheet(self) -> None:
         """Initialize a new sheet with headers."""
         if self._current_sheet_num == 1:
-            # Use the default sheet for the first one
             self._current_sheet = self._workbook.active
             self._current_sheet.title = f"{EXCEL_SHEET_PREFIX}_1"
         else:
@@ -68,7 +59,6 @@ class ExcelExporter:
                 f"{EXCEL_SHEET_PREFIX}_{self._current_sheet_num}"
             )
 
-        # Write headers
         for col_idx, header in enumerate(EXCEL_HEADERS, 1):
             cell = self._current_sheet.cell(row=1, column=col_idx, value=header)
             cell.font = HEADER_FONT
@@ -76,52 +66,67 @@ class ExcelExporter:
             cell.alignment = HEADER_ALIGNMENT
             cell.border = HEADER_BORDER
 
-        # Set column widths
+        # Set column widths for all columns
         column_widths = {
             1: 18,   # Post ID
             2: 40,   # Post URL
-            3: 20,   # Author Name
-            4: 35,   # Author Profile URL
-            5: 60,   # Post Text
-            6: 22,   # Created At
-            7: 14,   # Total Reactions
-            8: 10,   # Like
-            9: 10,   # Love
-            10: 10,  # Haha
-            11: 10,  # Wow
-            12: 10,  # Sad
-            13: 10,  # Angry
-            14: 10,  # Care
-            15: 14,  # Comment Count
-            16: 12,  # Share Count
-            17: 12,  # Photo Count
-            18: 12,  # Video Count
-            19: 60,  # Media URLs
-            20: 12,  # Source Type
-            21: 25,  # Source Name
+            3: 14,   # Post Type
+            4: 14,   # Audience
+            5: 20,   # Author Name
+            6: 35,   # Author Profile URL
+            7: 60,   # Post Text
+            8: 14,   # Date Posted
+            9: 12,   # Time Posted
+            10: 22,  # Created At (ISO)
+            11: 14,  # Total Reactions
+            12: 10,  # Like
+            13: 10,  # Love
+            14: 10,  # Haha
+            15: 10,  # Wow
+            16: 10,  # Sad
+            17: 10,  # Angry
+            18: 10,  # Care
+            19: 14,  # Comment Count
+            20: 12,  # Share Count
+            21: 12,  # Media Count
+            22: 12,  # Photo Count
+            23: 12,  # Video Count
+            24: 10,  # Reel Count
+            25: 14,  # Live Video Count
+            26: 10,  # GIF Count
+            27: 60,  # Media URLs
+            28: 50,  # Shared URLs
+            29: 30,  # Link Title
+            30: 18,  # Link Domain
+            31: 25,  # Feeling / Activity
+            32: 25,  # Location / Check-in
+            33: 30,  # Tagged People
+            34: 30,  # Life Event
+            35: 14,  # Is Shared Post
+            36: 20,  # Shared From
+            37: 30,  # Poll Question
+            38: 40,  # Poll Options
+            39: 25,  # Event Name
+            40: 12,  # Source Type
+            41: 25,  # Source Name
         }
         for col, width in column_widths.items():
-            self._current_sheet.column_dimensions[
-                get_column_letter(col)
-            ].width = width
+            if col <= len(EXCEL_HEADERS):
+                self._current_sheet.column_dimensions[
+                    get_column_letter(col)
+                ].width = width
 
-        # Freeze header row
         self._current_sheet.freeze_panes = "A2"
-
-        self._current_row = 1  # Header is row 1
+        self._current_row = 1
         log.info(f"📊 Initialized sheet: {EXCEL_SHEET_PREFIX}_{self._current_sheet_num}")
 
     def add_post(self, post: PostData) -> None:
-        """Add a post to the Excel workbook.
-        
-        Automatically creates a new sheet if the current one is full.
-        """
-        # Check if we need a new sheet
+        """Add a post to the Excel workbook."""
         if self._current_row >= EXCEL_MAX_ROWS_PER_SHEET:
             self._current_sheet_num += 1
             self._init_sheet()
             log.info(
-                f"📑 Sheet limit reached. Created new sheet: "
+                f"📑 Sheet limit reached. Created: "
                 f"{EXCEL_SHEET_PREFIX}_{self._current_sheet_num}"
             )
 
@@ -135,8 +140,7 @@ class ExcelExporter:
             )
             cell.alignment = DATA_ALIGNMENT
 
-        # Add hyperlinks for URLs
-        # Post URL (column 2)
+        # Add hyperlinks for Post URL (column 2)
         if post.post_url:
             cell = self._current_sheet.cell(row=self._current_row, column=2)
             try:
@@ -145,20 +149,18 @@ class ExcelExporter:
             except Exception:
                 pass
 
-        # Author Profile URL (column 4)
+        # Author Profile URL (column 6)
         if post.author.profile_url:
-            cell = self._current_sheet.cell(row=self._current_row, column=4)
+            cell = self._current_sheet.cell(row=self._current_row, column=6)
             try:
                 cell.hyperlink = post.author.profile_url
                 cell.font = LINK_FONT
             except Exception:
                 pass
 
-        # Media URLs as hyperlinks (if mode is hyperlinks)
+        # Media URLs as individual hyperlink columns
         if self.photo_mode == "hyperlinks" and post.media:
-            media_cell = self._current_sheet.cell(row=self._current_row, column=19)
-            # Add individual photo hyperlinks in extra columns
-            for i, media_item in enumerate(post.media[:10]):  # Max 10 media links
+            for i, media_item in enumerate(post.media[:10]):
                 extra_col = len(EXCEL_HEADERS) + 1 + i
                 cell = self._current_sheet.cell(
                     row=self._current_row,
@@ -171,10 +173,10 @@ class ExcelExporter:
                 except Exception:
                     pass
 
-                # Add header for the extra column if on first data row of sheet
                 header_cell = self._current_sheet.cell(row=1, column=extra_col)
                 if not header_cell.value:
-                    header_cell.value = f"Media {i + 1} URL"
+                    type_label = media_item.type.replace("_", " ").title()
+                    header_cell.value = f"Media {i + 1} ({type_label})"
                     header_cell.font = HEADER_FONT
                     header_cell.fill = HEADER_FILL
                     header_cell.alignment = HEADER_ALIGNMENT
@@ -209,18 +211,16 @@ class ExcelExporter:
                 sheet.cell(row=row, column=4, value=comment.reaction_count)
 
                 for reply in comment.replies:
-                    reply_data = reply if isinstance(reply, dict) else reply.to_dict() if hasattr(reply, 'to_dict') else {}
                     if isinstance(reply, CommentData):
                         sheet.cell(row=row, column=5, value=reply.author_name)
                         sheet.cell(row=row, column=6, value=reply.text)
                         sheet.cell(row=row, column=7, value=reply.reaction_count)
-                    elif isinstance(reply_data, dict):
-                        sheet.cell(row=row, column=5, value=reply_data.get("author_name", ""))
-                        sheet.cell(row=row, column=6, value=reply_data.get("text", ""))
-                        sheet.cell(row=row, column=7, value=reply_data.get("reaction_count", ""))
+                    elif isinstance(reply, dict):
+                        sheet.cell(row=row, column=5, value=reply.get("author_name", ""))
+                        sheet.cell(row=row, column=6, value=reply.get("text", ""))
+                        sheet.cell(row=row, column=7, value=reply.get("reaction_count", ""))
                     row += 1
 
-        # Set column widths
         widths = [18, 20, 60, 12, 20, 60, 12]
         for col, width in enumerate(widths, 1):
             sheet.column_dimensions[get_column_letter(col)].width = width
@@ -229,14 +229,12 @@ class ExcelExporter:
         log.info(f"📊 Added Comments sheet with {row - 1} rows")
 
     def save_to_bytes(self) -> bytes:
-        """Save the workbook to bytes for storage."""
         buffer = io.BytesIO()
         self._workbook.save(buffer)
         buffer.seek(0)
         return buffer.read()
 
     def get_stats(self) -> dict:
-        """Return exporter statistics."""
         return {
             "total_rows": self._total_rows,
             "total_sheets": self._current_sheet_num,

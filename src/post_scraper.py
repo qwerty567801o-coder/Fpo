@@ -2,7 +2,8 @@
 
 Supports pages, groups, and profiles (including private ones).
 Uses cursor-based GraphQL pagination for unlimited scraping.
-Integrates rate limiter, media handler, and comment scraper.
+Extracts ALL post data: type, audience, media, URLs, feeling/activity,
+location, tagged people, life events, polls, events, shared posts.
 """
 
 from __future__ import annotations
@@ -35,20 +36,23 @@ from .response_parser import (
     extract_share_count,
     extract_reaction_breakdown,
     extract_source_name,
-    is_reel_or_video_post,
+    detect_post_type,
+    extract_audience,
+    extract_shared_urls,
+    extract_feeling_activity,
+    extract_location,
+    extract_tagged_people,
+    extract_life_event,
+    extract_shared_post_info,
+    extract_poll_data,
+    extract_event_data,
 )
 
 log = logging.getLogger(__name__)
 
 
 class PostScraper:
-    """Main scraper that fetches posts from pages, groups, and profiles.
-    
-    Works with:
-    - Public pages (facebook.com/pagename)
-    - Private groups (facebook.com/groups/ID) — if cookies have access
-    - Private profiles (facebook.com/profile.php?id=XXX) — if cookies have access
-    """
+    """Main scraper that fetches ALL posts from pages, groups, and profiles."""
 
     def __init__(
         self,
@@ -58,7 +62,6 @@ class PostScraper:
         entity_id: str,
         include_comments: bool = False,
         include_media: bool = True,
-        skip_reels: bool = True,
     ):
         self.engine = graphql_engine
         self.rate_limiter = rate_limiter
@@ -66,7 +69,6 @@ class PostScraper:
         self.entity_id = entity_id
         self.include_comments = include_comments
         self.include_media = include_media
-        self.skip_reels = skip_reels
 
         # Sub-scrapers
         self.media_handler = MediaHandler(
@@ -86,22 +88,18 @@ class PostScraper:
         self._total_skipped = 0
 
     def _get_doc_id(self) -> str:
-        """Get the appropriate GraphQL doc_id for the target type."""
         if self.target_type == TargetType.GROUP:
             return DOC_IDS["GROUP_FEED"]
         else:
-            # Pages and profiles use the same timeline query
             return DOC_IDS["PROFILE_TIMELINE"]
 
     def _get_friendly_name(self) -> str:
-        """Get the GraphQL friendly name for the target type."""
         if self.target_type == TargetType.GROUP:
             return FRIENDLY_NAMES["GROUP_FEED"]
         else:
             return FRIENDLY_NAMES["PROFILE_TIMELINE"]
 
     def _build_variables(self, cursor: Optional[str] = None) -> dict:
-        """Build GraphQL query variables for the target type."""
         if self.target_type == TargetType.GROUP:
             return {
                 "count": 3,
@@ -119,7 +117,6 @@ class PostScraper:
                 "id": self.entity_id,
             }
         else:
-            # Pages and profiles
             return {
                 "count": 3,
                 "cursor": cursor,
@@ -135,23 +132,14 @@ class PostScraper:
         max_posts: int = 0,
         on_post_scraped=None,
     ) -> list[PostData]:
-        """Scrape posts with unlimited pagination.
-        
-        Args:
-            max_posts: Maximum posts to scrape (0 = unlimited)
-            on_post_scraped: Async callback called after each post is scraped.
-                Receives (post: PostData, total_so_far: int, max_posts: int).
-                
-        Returns:
-            List of all scraped PostData objects
-        """
+        """Scrape ALL posts with unlimited pagination."""
         all_posts = []
         cursor = None
         page_num = 0
-        
+
         doc_id = self._get_doc_id()
         friendly_name = self._get_friendly_name()
-        
+
         limit_str = str(max_posts) if max_posts > 0 else "unlimited"
         log.info(
             f"\n{'='*60}\n"
@@ -159,12 +147,11 @@ class PostScraper:
             f"   Target: {limit_str} posts\n"
             f"   Comments: {'yes' if self.include_comments else 'no'}\n"
             f"   Media: {'yes' if self.include_media else 'no'}\n"
-            f"   Skip reels: {'yes' if self.skip_reels else 'no'}\n"
+            f"   Scraping ALL post types (photos, videos, reels, live, links, polls, etc.)\n"
             f"{'='*60}"
         )
 
         while True:
-            # Check limit
             if max_posts > 0 and len(all_posts) >= max_posts:
                 log.info(f"✅ Reached target of {max_posts} posts. Stopping.")
                 break
@@ -174,7 +161,6 @@ class PostScraper:
 
             variables = self._build_variables(cursor)
 
-            # Retry loop for empty responses
             data = []
             for empty_attempt in range(MAX_EMPTY_RETRIES):
                 data = await self.engine.request(
@@ -194,7 +180,6 @@ class PostScraper:
                 log.warning("❌ No data after retries. Stopping pagination.")
                 break
 
-            # Extract Story nodes and cursor
             story_nodes, next_cursor = extract_story_nodes(data)
             log.info(f"  Found {len(story_nodes)} posts on page {page_num}")
 
@@ -202,9 +187,7 @@ class PostScraper:
                 log.info("  No story nodes found. Stopping.")
                 break
 
-            # Process each story
             for node in story_nodes:
-                # Check limit
                 if max_posts > 0 and len(all_posts) >= max_posts:
                     break
 
@@ -212,43 +195,32 @@ class PostScraper:
                 if not post_id:
                     continue
 
-                # Deduplicate
                 if post_id in self._seen_post_ids:
                     continue
                 self._seen_post_ids.add(post_id)
 
-                # Skip reels/videos if configured
-                if self.skip_reels and is_reel_or_video_post(node):
-                    self._total_skipped += 1
-                    log.info(f"  ⏭️  Skipping reel/video: {post_id}")
-                    continue
-
-                # Extract source name from first post
                 if not self._source_name:
                     self._source_name = extract_source_name(node, self.target_type)
                     if self._source_name:
                         log.info(f"📂 Source: {self._source_name}")
 
-                # Build PostData
                 post = await self._extract_post(node, post_id)
                 all_posts.append(post)
                 self._total_scraped += 1
 
                 log.info(
                     f"  ✅ Post #{self._total_scraped}: {post_id} "
-                    f"({post.comment_count} comments, "
-                    f"{post.reaction_count} reactions, "
-                    f"{post.photo_count} photos)"
+                    f"[{post.post_type}] "
+                    f"({post.media_count} media, "
+                    f"{post.comment_count} comments, "
+                    f"{post.reaction_count} reactions)"
                 )
 
-                # Callback
                 if on_post_scraped:
                     await on_post_scraped(post, len(all_posts), max_posts)
 
-                # Rate limiter — random cooldown
                 await self.rate_limiter.on_post_scraped()
 
-            # Pagination
             if not next_cursor:
                 log.info("🏁 No more pages (no cursor). Pagination complete.")
                 break
@@ -260,7 +232,6 @@ class PostScraper:
             f"\n{'='*60}\n"
             f"🏁 Scraping complete!\n"
             f"   Total scraped: {self._total_scraped}\n"
-            f"   Total skipped: {self._total_skipped}\n"
             f"   Source: {self._source_name}\n"
             f"{'='*60}"
         )
@@ -268,16 +239,46 @@ class PostScraper:
         return all_posts
 
     async def _extract_post(self, node: dict, post_id: str) -> PostData:
-        """Extract all data from a Story node into a PostData object."""
+        """Extract ALL data from a Story node into a PostData object."""
         # Basic fields
         text = extract_post_text(node)
         feedback_id = extract_feedback_id(node)
-        timestamp, created_at = extract_creation_time(node)
+        timestamp, created_at, date_posted, time_posted = extract_creation_time(node)
         author_info = extract_author_info(node)
         permalink = extract_permalink(node)
         comment_count = extract_comment_count(node)
         share_count = extract_share_count(node)
         reaction_breakdown = extract_reaction_breakdown(node)
+
+        # Post type detection
+        post_type = detect_post_type(node)
+
+        # Audience / privacy
+        audience = extract_audience(node)
+
+        # URLs / links / articles
+        shared_urls, link_title, link_description, link_domain = extract_shared_urls(node)
+
+        # Feeling / activity
+        feeling_activity = extract_feeling_activity(node)
+
+        # Location / check-in
+        location, location_address = extract_location(node)
+
+        # Tagged people
+        tagged_people = extract_tagged_people(node)
+
+        # Life event
+        life_event, life_event_type = extract_life_event(node)
+
+        # Shared post info
+        is_shared, shared_from_name, shared_from_url = extract_shared_post_info(node)
+
+        # Poll data
+        poll_question, poll_options = extract_poll_data(node)
+
+        # Event data
+        event_name, event_url = extract_event_data(node)
 
         # Build post
         post = PostData(
@@ -292,6 +293,10 @@ class PostScraper:
             text=text,
             created_at=created_at,
             created_timestamp=timestamp,
+            date_posted=date_posted,
+            time_posted=time_posted,
+            post_type=post_type,
+            audience=audience,
             reactions=ReactionBreakdown(
                 total=reaction_breakdown["total"],
                 like=reaction_breakdown["like"],
@@ -304,11 +309,28 @@ class PostScraper:
             ),
             comment_count=comment_count,
             share_count=share_count,
+            shared_urls=shared_urls,
+            link_title=link_title,
+            link_description=link_description,
+            link_domain=link_domain,
+            feeling_activity=feeling_activity,
+            location=location,
+            location_address=location_address,
+            tagged_people=tagged_people,
+            life_event=life_event,
+            life_event_type=life_event_type,
+            is_shared_post=is_shared,
+            shared_from_name=shared_from_name,
+            shared_from_url=shared_from_url,
+            poll_question=poll_question,
+            poll_options=poll_options,
+            event_name=event_name,
+            event_url=event_url,
             source_type=self.target_type,
             source_name=self._source_name,
         )
 
-        # Extract media
+        # Extract ALL media (photos, videos, reels, live, GIFs)
         if self.include_media:
             post.media = await self.media_handler.extract_media(node, post_id)
 
@@ -319,14 +341,11 @@ class PostScraper:
         return post
 
     def get_source_name(self) -> str:
-        """Get the detected source name."""
         return self._source_name
 
     def get_stats(self) -> dict:
-        """Return scraper statistics."""
         stats = {
             "total_scraped": self._total_scraped,
-            "total_skipped": self._total_skipped,
             "source_name": self._source_name,
             "target_type": self.target_type,
             "rate_limiter": self.rate_limiter.get_stats(),

@@ -9,15 +9,16 @@ from typing import Optional
 
 @dataclass
 class MediaItem:
-    """Represents a photo or video attachment."""
+    """Represents a photo, video, reel, live video, or GIF attachment."""
     media_id: str = ""
-    type: str = "photo"  # "photo" or "video"
+    type: str = "photo"  # "photo", "video", "reel", "live_video", "gif"
     url: str = ""
+    thumbnail_url: str = ""
     width: Optional[int] = None
     height: Optional[int] = None
     accessibility_caption: str = ""
-    saved_filename: str = ""
-    kvs_key: str = ""  # Key-value store key for downloaded file
+    duration_seconds: Optional[float] = None
+    view_count: Optional[int] = None
 
     def to_dict(self) -> dict:
         return {k: v for k, v in asdict(self).items() if v}
@@ -45,18 +46,17 @@ class CommentData:
     text: str = ""
     author_name: str = ""
     reaction_count: str = "0"
-    feedback_id: str = ""  # Internal: for fetching replies
-    expansion_token: str = ""  # Internal: for fetching replies
+    feedback_id: str = ""
+    expansion_token: str = ""
     replies: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        d = {
+        return {
             "text": self.text,
             "author_name": self.author_name,
             "reaction_count": self.reaction_count,
             "replies": [r.to_dict() if hasattr(r, 'to_dict') else r for r in self.replies],
         }
-        return d
 
 
 @dataclass
@@ -72,30 +72,65 @@ class AuthorInfo:
 
 @dataclass
 class PostData:
-    """Represents a complete Facebook post with all extracted data."""
+    """Represents a complete Facebook post with ALL extracted data."""
     post_id: str = ""
     feedback_id: str = ""
     post_url: str = ""
     author: AuthorInfo = field(default_factory=AuthorInfo)
     text: str = ""
-    created_at: str = ""  # ISO format datetime string
-    created_timestamp: int = 0  # Unix timestamp
+    created_at: str = ""  # Full ISO datetime
+    created_timestamp: int = 0
+    date_posted: str = ""  # Date only: "2024-01-15"
+    time_posted: str = ""  # Time only: "14:30:00"
+
+    # Post type classification
+    post_type: str = ""  # status, photo, video, reel, live_video, link, poll, event, album, gif, shared_post, life_event, cover_photo, profile_picture, fundraiser, marketplace, note
+
+    # Post audience / privacy
+    audience: str = ""  # "Public", "Friends", "Friends of friends", "Only me", "Custom", "Group members"
 
     # Engagement metrics
     reactions: ReactionBreakdown = field(default_factory=ReactionBreakdown)
     comment_count: int = 0
     share_count: int = 0
 
-    # Media
+    # Media (photos, videos, reels, live videos, GIFs)
     media: list = field(default_factory=list)
+
+    # URLs found in the post
+    shared_urls: list = field(default_factory=list)
+    link_title: str = ""
+    link_description: str = ""
+    link_domain: str = ""
+
+    # Post context / status decorations
+    feeling_activity: str = ""  # "feeling happy", "watching Netflix"
+    location: str = ""  # Check-in location name
+    location_address: str = ""
+    tagged_people: list = field(default_factory=list)
+    life_event: str = ""
+    life_event_type: str = ""
+
+    # Shared/reposted content
+    is_shared_post: bool = False
+    shared_from_name: str = ""
+    shared_from_url: str = ""
+
+    # Poll data
+    poll_question: str = ""
+    poll_options: list = field(default_factory=list)
+
+    # Event data
+    event_name: str = ""
+    event_url: str = ""
 
     # Comments (optional)
     comments: list = field(default_factory=list)
 
     # Metadata
-    source_type: str = ""  # "page", "group", "profile"
-    source_name: str = ""  # Page/group/profile name
-    scraped_at: str = ""  # ISO format datetime string
+    source_type: str = ""
+    source_name: str = ""
+    scraped_at: str = ""
 
     def __post_init__(self):
         if not self.scraped_at:
@@ -115,8 +150,11 @@ class PostData:
 
     @property
     def media_urls(self) -> str:
-        """Comma-separated media URLs for Excel export."""
         return ", ".join(m.url for m in self.media if m.url)
+
+    @property
+    def media_count(self) -> int:
+        return len(self.media)
 
     @property
     def photo_count(self) -> int:
@@ -126,16 +164,45 @@ class PostData:
     def video_count(self) -> int:
         return sum(1 for m in self.media if m.type == "video")
 
+    @property
+    def reel_count(self) -> int:
+        return sum(1 for m in self.media if m.type == "reel")
+
+    @property
+    def live_video_count(self) -> int:
+        return sum(1 for m in self.media if m.type == "live_video")
+
+    @property
+    def gif_count(self) -> int:
+        return sum(1 for m in self.media if m.type == "gif")
+
+    @property
+    def tagged_people_str(self) -> str:
+        return ", ".join(self.tagged_people) if self.tagged_people else ""
+
+    @property
+    def shared_urls_str(self) -> str:
+        return ", ".join(self.shared_urls) if self.shared_urls else ""
+
+    @property
+    def poll_options_str(self) -> str:
+        return " | ".join(self.poll_options) if self.poll_options else ""
+
     def to_dataset_dict(self) -> dict:
         """Convert to a flat dictionary suitable for Apify Dataset."""
         return {
             "post_id": self.post_id,
             "post_url": self.post_url,
+            "post_type": self.post_type,
+            "audience": self.audience,
             "author_name": self.author.name,
             "author_profile_url": self.author.profile_url,
             "text": self.text,
             "created_at": self.created_at,
+            "date_posted": self.date_posted,
+            "time_posted": self.time_posted,
             "created_timestamp": self.created_timestamp,
+            # Reactions
             "reaction_count": self.reactions.total,
             "reactions_like": self.reactions.like,
             "reactions_love": self.reactions.love,
@@ -146,11 +213,40 @@ class PostData:
             "reactions_care": self.reactions.care,
             "comment_count": self.comment_count,
             "share_count": self.share_count,
+            # Media
+            "media_count": self.media_count,
             "photo_count": self.photo_count,
             "video_count": self.video_count,
+            "reel_count": self.reel_count,
+            "live_video_count": self.live_video_count,
+            "gif_count": self.gif_count,
             "media_urls": self.media_urls,
             "media": [m.to_dict() for m in self.media],
+            # URLs
+            "shared_urls": self.shared_urls,
+            "link_title": self.link_title,
+            "link_description": self.link_description,
+            "link_domain": self.link_domain,
+            # Context
+            "feeling_activity": self.feeling_activity,
+            "location": self.location,
+            "location_address": self.location_address,
+            "tagged_people": self.tagged_people,
+            "life_event": self.life_event,
+            "life_event_type": self.life_event_type,
+            # Shared post
+            "is_shared_post": self.is_shared_post,
+            "shared_from_name": self.shared_from_name,
+            "shared_from_url": self.shared_from_url,
+            # Poll
+            "poll_question": self.poll_question,
+            "poll_options": self.poll_options,
+            # Event
+            "event_name": self.event_name,
+            "event_url": self.event_url,
+            # Comments
             "comments": [c.to_dict() for c in self.comments] if self.comments else [],
+            # Meta
             "source_type": self.source_type,
             "source_name": self.source_name,
             "scraped_at": self.scraped_at,
@@ -161,9 +257,13 @@ class PostData:
         return [
             self.post_id,
             self.post_url,
+            self.post_type,
+            self.audience,
             self.author.name,
             self.author.profile_url,
             self.text,
+            self.date_posted,
+            self.time_posted,
             self.created_at,
             self.reactions.total,
             self.reactions.like,
@@ -175,9 +275,32 @@ class PostData:
             self.reactions.care,
             self.comment_count,
             self.share_count,
+            # Media
+            self.media_count,
             self.photo_count,
             self.video_count,
+            self.reel_count,
+            self.live_video_count,
+            self.gif_count,
             self.media_urls,
+            # URLs & Links
+            self.shared_urls_str,
+            self.link_title,
+            self.link_domain,
+            # Context
+            self.feeling_activity,
+            self.location,
+            self.tagged_people_str,
+            self.life_event,
+            # Shared
+            self.is_shared_post,
+            self.shared_from_name,
+            # Poll
+            self.poll_question,
+            self.poll_options_str,
+            # Event
+            self.event_name,
+            # Meta
             self.source_type,
             self.source_name,
         ]
@@ -187,10 +310,14 @@ class PostData:
 EXCEL_HEADERS = [
     "Post ID",
     "Post URL",
+    "Post Type",
+    "Audience",
     "Author Name",
     "Author Profile URL",
     "Post Text",
-    "Created At",
+    "Date Posted",
+    "Time Posted",
+    "Created At (ISO)",
     "Total Reactions",
     "👍 Like",
     "❤️ Love",
@@ -201,9 +328,32 @@ EXCEL_HEADERS = [
     "🤗 Care",
     "Comment Count",
     "Share Count",
+    # Media
+    "Media Count",
     "Photo Count",
     "Video Count",
+    "Reel Count",
+    "Live Video Count",
+    "GIF Count",
     "Media URLs",
+    # URLs & Links
+    "Shared URLs",
+    "Link Title",
+    "Link Domain",
+    # Context
+    "Feeling / Activity",
+    "Location / Check-in",
+    "Tagged People",
+    "Life Event",
+    # Shared
+    "Is Shared Post",
+    "Shared From",
+    # Poll
+    "Poll Question",
+    "Poll Options",
+    # Event
+    "Event Name",
+    # Meta
     "Source Type",
     "Source Name",
 ]

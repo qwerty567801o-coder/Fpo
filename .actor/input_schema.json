@@ -1,6 +1,6 @@
 {
   "title": "Facebook Posts Scraper Input",
-  "description": "Configure the Facebook Posts Scraper to extract posts from pages, groups, and profiles.",
+  "description": "Configure the Facebook Posts Scraper to extract ALL post types from pages, groups, and profiles.",
   "type": "object",
   "schemaVersion": 1,
   "required": ["targetUrl", "cookies", "fbDtsg"],
@@ -33,11 +33,11 @@
     "maxPosts": {
       "title": "Maximum Posts",
       "type": "integer",
-      "description": "Maximum number of posts to scrape. Set to 0 for unlimited scraping.",
+      "description": "Maximum number of posts to scrape. Set to 0 for unlimited scraping. Scrapes ALL post types: text, photos, videos, reels, live videos, GIFs, links, polls, events, life events, shared posts, etc.",
       "default": 0,
       "minimum": 0,
       "sectionCaption": "Scraping Options",
-      "sectionDescription": "Configure what and how much to scrape"
+      "sectionDescription": "Configure what and how much to scrape. ALL post types are scraped by default (photos, videos, reels, live videos, GIFs, links, polls, events, etc.)"
     },
     "includeComments": {
       "title": "Include Comments",
@@ -46,15 +46,9 @@
       "default": false
     },
     "includeMedia": {
-      "title": "Include Media",
+      "title": "Include Media URLs",
       "type": "boolean",
-      "description": "Extract photo and video URLs from posts. For albums with 5+ photos, fetches all images via linked-list traversal.",
-      "default": true
-    },
-    "skipReels": {
-      "title": "Skip Reels/Videos",
-      "type": "boolean",
-      "description": "Skip reel and video-only posts (only scrape text/photo posts).",
+      "description": "Extract photo, video, reel, live video, and GIF URLs from posts. For photo albums with 5+ photos, fetches all images via linked-list traversal.",
       "default": true
     },
     "minBatchSize": {
@@ -101,7 +95,7 @@
     "excelExport": {
       "title": "Export to Excel",
       "type": "boolean",
-      "description": "Generate an Excel (.xlsx) file with all scraped data. Saved to the key-value store.",
+      "description": "Generate an Excel (.xlsx) file with all scraped data including post type, audience, date/time, media counts, URLs, feelings, locations, tags, polls, events, etc. Saved to the key-value store.",
       "default": true,
       "sectionCaption": "Export Options",
       "sectionDescription": "Configure how results are exported"
@@ -109,10 +103,10 @@
     "excelPhotoMode": {
       "title": "Excel Photo Mode",
       "type": "string",
-      "description": "How to include photos in the Excel file.",
+      "description": "How to include media URLs in the Excel file.",
       "default": "hyperlinks",
       "enum": ["hyperlinks", "none"],
-      "enumTitles": ["Clickable URL Links", "No Photos"],
+      "enumTitles": ["Clickable URL Links", "No Media Links"],
       "editor": "select"
     }
   }

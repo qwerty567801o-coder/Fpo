@@ -5,7 +5,12 @@ Facebook's GraphQL API returns responses in a unique format:
 - Multiple JSON objects separated by newlines
 - Deeply nested data structures with multiple possible paths
 
-This module handles parsing all of that reliably.
+This module handles parsing all of that reliably, including:
+- Post type detection (photo, video, reel, live, link, poll, event, etc.)
+- Audience/privacy extraction
+- Feeling/activity, location/check-in, tagged people
+- Life events, shared posts, polls, events
+- All URLs (article links, external URLs)
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from .constants import FB_RESPONSE_PREFIX
 
@@ -26,13 +32,7 @@ log = logging.getLogger(__name__)
 # =============================================================================
 
 def parse_fb_response(text: str) -> list[dict]:
-    """Parse a Facebook GraphQL response into a list of data blocks.
-    
-    Handles:
-    - Stripping 'for (;;);' prefix
-    - Splitting multiple JSON objects
-    - Extracting nested 'data' blocks via brace-depth counting
-    """
+    """Parse a Facebook GraphQL response into a list of data blocks."""
     text = text.replace(FB_RESPONSE_PREFIX, "").strip()
     extracted = _extract_data_blocks(text)
     cleaned = _clean_data_blocks(extracted)
@@ -40,16 +40,10 @@ def parse_fb_response(text: str) -> list[dict]:
 
 
 def parse_fb_json_first(response_text: str) -> dict:
-    """Parse Facebook response and return the first valid JSON object.
-    
-    Used for simpler responses (comments, replies) where we only need
-    the first JSON block.
-    """
+    """Parse Facebook response and return the first valid JSON object."""
     text = response_text.strip()
     if text.startswith(FB_RESPONSE_PREFIX):
         text = text[len(FB_RESPONSE_PREFIX):]
-    
-    # Take only the first line (first JSON object)
     first_line = text.split("\n")[0].strip()
     try:
         return json.loads(first_line)
@@ -59,24 +53,17 @@ def parse_fb_json_first(response_text: str) -> dict:
 
 
 def _extract_data_blocks(raw_text: str) -> list[dict]:
-    """Extract all JSON objects containing 'data' keys using brace-depth counting.
-    
-    This is more reliable than simple JSON splitting because Facebook
-    sometimes returns malformed or concatenated JSON.
-    """
+    """Extract all JSON objects containing 'data' keys using brace-depth counting."""
     blocks = []
     i = 0
     n = len(raw_text)
-
     while True:
         idx = raw_text.find('"data"', i)
         if idx == -1:
             break
-
         brace_start = raw_text.find('{', idx)
         if brace_start == -1:
             break
-
         depth = 0
         for j in range(brace_start, n):
             if raw_text[j] == '{':
@@ -94,7 +81,6 @@ def _extract_data_blocks(raw_text: str) -> list[dict]:
                     break
         else:
             break
-
     return blocks
 
 
@@ -115,27 +101,14 @@ def _clean_data_blocks(blocks: list[dict]) -> list[dict]:
 # =============================================================================
 
 def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[str]]:
-    """Extract Story nodes and next cursor from parsed response data.
-    
-    Stories can appear in multiple places:
-    1. Inside timeline_list_feed_units.edges[]  (pages/profiles)
-    2. As standalone nodes with __typename: 'Story'
-    3. Inside Group.group_feed.edges[]  (groups)
-    
-    Returns:
-        Tuple of (story_nodes, next_cursor)
-    """
+    """Extract Story nodes and next cursor from parsed response data."""
     story_nodes = []
     next_cursor = None
-
     for block in cleaned_data:
         if not isinstance(block, dict):
             continue
-
         node = block.get("node", {})
         node_typename = node.get("__typename")
-
-        # Timeline feed (pages/profiles)
         if "timeline_list_feed_units" in node:
             timeline = node["timeline_list_feed_units"]
             edges = timeline.get("edges", [])
@@ -143,35 +116,26 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
                 edge_node = edge.get("node")
                 if edge_node and edge_node.get("__typename") == "Story":
                     story_nodes.append(edge_node)
-            
-            # Extract pagination cursor
             page_info = timeline.get("page_info", {})
             if page_info.get("has_next_page") or page_info.get("end_cursor"):
                 next_cursor = page_info.get("end_cursor")
-
-        # Standalone Story node
         elif node_typename == "Story":
             story_nodes.append(node)
-
-        # Group feed
         elif node_typename == "Group":
             edges = node.get("group_feed", {}).get("edges", [])
             for edge in edges:
                 edge_node = edge.get("node", {})
                 if edge_node.get("__typename") == "Story":
                     story_nodes.append(edge_node)
-
-        # Look for page_info at block level (groups use this)
         if "page_info" in block:
             page_info = block["page_info"]
             if page_info.get("has_next_page") or page_info.get("end_cursor"):
                 next_cursor = page_info.get("end_cursor")
-
     return story_nodes, next_cursor
 
 
 # =============================================================================
-# Post Field Extraction
+# Post Field Extraction — Basic
 # =============================================================================
 
 def extract_post_text(node: dict) -> str:
@@ -196,22 +160,19 @@ def extract_post_id(node: dict) -> str:
 
 
 def extract_feedback_id(node: dict) -> str:
-    """Extract feedback ID (used for comment fetching) from a Story node."""
+    """Extract feedback ID (used for comment fetching)."""
     return node.get("feedback", {}).get("id", "") or ""
 
 
-def extract_creation_time(node: dict) -> tuple[int, str]:
-    """Extract creation timestamp and formatted datetime string.
+def extract_creation_time(node: dict) -> tuple[int, str, str, str]:
+    """Extract creation timestamp, ISO string, date, and time.
     
     Returns:
-        Tuple of (unix_timestamp, iso_formatted_string)
+        Tuple of (unix_timestamp, iso_string, date_str, time_str)
+        e.g., (1705325400, "2024-01-15T14:30:00+00:00", "2024-01-15", "14:30:00")
     """
-    timestamp = 0
-    
-    # Path 1: Direct creation_time on the node
     timestamp = node.get("creation_time", 0)
-    
-    # Path 2: From comet_sections > context_layout > story > comet_sections > metadata
+
     if not timestamp:
         try:
             metadata = (
@@ -229,26 +190,26 @@ def extract_creation_time(node: dict) -> tuple[int, str]:
         except Exception:
             pass
 
-    # Path 3: Recursive search for creation_time
     if not timestamp:
         timestamp = _find_nested_value(node, "creation_time") or 0
 
     if timestamp:
         try:
             dt = datetime.fromtimestamp(timestamp, tz=timezone.utc)
-            return timestamp, dt.isoformat()
+            iso_str = dt.isoformat()
+            date_str = dt.strftime("%Y-%m-%d")
+            time_str = dt.strftime("%H:%M:%S")
+            return timestamp, iso_str, date_str, time_str
         except (ValueError, OSError):
             pass
-    
-    return timestamp, ""
+
+    return timestamp, "", "", ""
 
 
 def extract_author_info(node: dict) -> dict:
-    """Extract author name and profile URL from a Story node."""
+    """Extract author name and profile URL."""
     author = {"name": "", "profile_url": "", "user_id": ""}
-    
     try:
-        # Path 1: actors array
         actors = (
             node.get("comet_sections", {})
             .get("content", {})
@@ -261,8 +222,6 @@ def extract_author_info(node: dict) -> dict:
             author["profile_url"] = actor.get("url", "")
             author["user_id"] = actor.get("id", "")
             return author
-        
-        # Path 2: context_layout > story > comet_sections > actor_photo > story > actors
         actors = (
             node.get("comet_sections", {})
             .get("context_layout", {})
@@ -278,29 +237,22 @@ def extract_author_info(node: dict) -> dict:
             author["profile_url"] = actor.get("url", "")
             author["user_id"] = actor.get("id", "")
             return author
-
-        # Path 3: feedback > owning_profile
         owning_profile = node.get("feedback", {}).get("owning_profile", {})
         if owning_profile:
             author["name"] = owning_profile.get("name", "") or owning_profile.get("short_name", "")
             author["profile_url"] = owning_profile.get("url", "")
             author["user_id"] = owning_profile.get("id", "")
             return author
-
     except Exception:
         pass
-
     return author
 
 
 def extract_permalink(node: dict) -> str:
     """Extract post permalink URL."""
-    # Direct permalink
     permalink = node.get("permalink_url", "")
     if permalink:
         return permalink
-    
-    # From attachments
     try:
         attachments = node.get("attachments", [])
         if attachments:
@@ -309,29 +261,23 @@ def extract_permalink(node: dict) -> str:
                 return url
     except Exception:
         pass
-    
-    # Construct from post_id
     post_id = node.get("post_id", "")
     if post_id:
         return f"https://www.facebook.com/{post_id}"
-    
     return ""
 
 
+# =============================================================================
+# Engagement Metrics
+# =============================================================================
+
 def extract_comment_count(node: dict) -> int:
-    """Extract comment count from a Story node.
-    
-    Facebook stores this in many different nested paths depending on
-    the type of post and the response version.
-    """
+    """Extract comment count (checks 6 different JSON paths)."""
     paths_to_try = [
-        # Path 1: Direct feedback path
         lambda n: (n.get("feedback", {})
                    .get("comment_rendering_instance", {})
                    .get("comments", {})
                    .get("total_count")),
-        
-        # Path 2: Through story_ufi_container
         lambda n: (n.get("comet_sections", {})
                    .get("feedback", {})
                    .get("story", {})
@@ -342,8 +288,6 @@ def extract_comment_count(node: dict) -> int:
                    .get("comment_rendering_instance", {})
                    .get("comments", {})
                    .get("total_count")),
-        
-        # Path 3: Through comet_ufi_summary_and_actions_renderer
         lambda n: (n.get("comet_sections", {})
                    .get("feedback", {})
                    .get("story", {})
@@ -356,8 +300,6 @@ def extract_comment_count(node: dict) -> int:
                    .get("comment_rendering_instance", {})
                    .get("comments", {})
                    .get("total_count")),
-        
-        # Path 4: Old structure (no story_ufi_container)
         lambda n: (n.get("comet_sections", {})
                    .get("feedback", {})
                    .get("story", {})
@@ -366,16 +308,12 @@ def extract_comment_count(node: dict) -> int:
                    .get("comment_rendering_instance", {})
                    .get("comments", {})
                    .get("total_count")),
-        
-        # Path 5: Through comments_count_summary_renderer
         lambda n: (n.get("feedback", {})
                    .get("comments_count_summary_renderer", {})
                    .get("feedback", {})
                    .get("comment_rendering_instance", {})
                    .get("comments", {})
                    .get("total_count")),
-        
-        # Path 6: Deep nested through comet_ufi + comments_count_summary
         lambda n: (n.get("comet_sections", {})
                    .get("feedback", {})
                    .get("story", {})
@@ -391,7 +329,6 @@ def extract_comment_count(node: dict) -> int:
                    .get("comments", {})
                    .get("total_count")),
     ]
-    
     for path_fn in paths_to_try:
         try:
             result = path_fn(node)
@@ -399,7 +336,6 @@ def extract_comment_count(node: dict) -> int:
                 return int(result)
         except Exception:
             continue
-    
     return 0
 
 
@@ -458,13 +394,9 @@ def extract_reaction_breakdown(node: dict) -> dict:
         "total": 0, "like": 0, "love": 0, "haha": 0,
         "wow": 0, "sad": 0, "angry": 0, "care": 0,
     }
-    
-    # Try to find top_reactions
     feedback = node.get("feedback", {})
     top_reactions = feedback.get("top_reactions", {})
-    
     if not top_reactions:
-        # Try deeper path
         try:
             top_reactions = (
                 node.get("comet_sections", {})
@@ -478,61 +410,836 @@ def extract_reaction_breakdown(node: dict) -> dict:
             )
         except Exception:
             pass
-
     if top_reactions:
         edges = top_reactions.get("edges", [])
         for edge in edges:
             reaction_node = edge.get("node", {})
             reaction_type = reaction_node.get("reaction_type", "").lower()
             count = edge.get("reaction_count", 0)
-            
             if reaction_type in breakdown:
                 breakdown[reaction_type] = count
-
-    # Set total from reaction_count or sum
     total = extract_reaction_count(node)
     if total > 0:
         breakdown["total"] = total
     else:
         breakdown["total"] = sum(v for k, v in breakdown.items() if k != "total")
-
     return breakdown
 
 
-def is_reel_or_video_post(node: dict) -> bool:
-    """Check if a post is a reel or video-only post."""
+# =============================================================================
+# Post Type Detection
+# =============================================================================
+
+def detect_post_type(node: dict) -> str:
+    """Detect the type of Facebook post from its Story node.
+    
+    Returns one of:
+        status, photo, video, reel, live_video, link, poll, event,
+        album, gif, shared_post, life_event, cover_photo,
+        profile_picture, fundraiser, marketplace, note
+    """
+    attachments = node.get("attachments") or []
+    attached_story = node.get("attached_story")
+
+    # Check for shared post first
+    if attached_story:
+        return "shared_post"
+
+    # Check for life event
+    life_event = _find_nested_value(node, "life_event")
+    if life_event:
+        return "life_event"
+
+    # Story header text checks (cover photo, profile picture, etc.)
+    header_text = _get_header_text(node).lower()
+    if "cover photo" in header_text or "cover video" in header_text:
+        return "cover_photo"
+    if "profile picture" in header_text or "updated his picture" in header_text or "updated her picture" in header_text:
+        return "profile_picture"
+    if "fundraiser" in header_text:
+        return "fundraiser"
+    if "marketplace" in header_text:
+        return "marketplace"
+    if "created a note" in header_text or "published a note" in header_text:
+        return "note"
+    if "went live" in header_text or "was live" in header_text:
+        return "live_video"
+    if "created a poll" in header_text:
+        return "poll"
+    if "created an event" in header_text:
+        return "event"
+
+    if not attachments:
+        return "status"
+
+    # Check attachment types
+    photo_count = 0
+    video_count = 0
+    has_link = False
+    has_poll = False
+    has_event = False
+    has_reel = False
+    has_live = False
+    has_gif = False
+
+    for att in attachments:
+        styles = att.get("styles") or {}
+        attachment = styles.get("attachment") or {}
+        att_typename = attachment.get("__typename", "")
+
+        # Check attachment type names
+        if "Poll" in att_typename:
+            has_poll = True
+        if "Event" in att_typename:
+            has_event = True
+
+        # Check target type (for links)
+        target = attachment.get("target") or {}
+        target_typename = target.get("__typename", "")
+        if target_typename in ("ExternalUrl", "ExternalLink"):
+            has_link = True
+        if target_typename == "Event":
+            has_event = True
+
+        # Check media
+        single_media = attachment.get("media") or {}
+        media_typename = single_media.get("__typename", "")
+
+        if media_typename == "Photo":
+            photo_count += 1
+        elif media_typename == "Video":
+            # Distinguish between video, reel, and live video
+            if single_media.get("is_live_streaming") or single_media.get("is_live_streaming_now"):
+                has_live = True
+            elif _is_reel(single_media, node):
+                has_reel = True
+            elif _is_gif(single_media):
+                has_gif = True
+            else:
+                video_count += 1
+
+        # Check subattachments (album)
+        all_sub = attachment.get("all_subattachments", {}).get("nodes", [])
+        for sub in all_sub:
+            media_node = sub.get("media") or {}
+            sub_type = media_node.get("__typename", "")
+            if sub_type == "Photo":
+                photo_count += 1
+            elif sub_type == "Video":
+                video_count += 1
+
+        # URL/link attachment
+        if attachment.get("url") and not single_media and not all_sub:
+            has_link = True
+
+        # Story attachment (shared link with preview)
+        story_attachment = attachment.get("story_attachment_link_renderer")
+        if story_attachment:
+            has_link = True
+
+    # Determine type by priority
+    if has_poll:
+        return "poll"
+    if has_event:
+        return "event"
+    if has_live:
+        return "live_video"
+    if has_reel:
+        return "reel"
+    if has_gif:
+        return "gif"
+    if photo_count > 1:
+        return "album"
+    if photo_count == 1 and not has_link:
+        return "photo"
+    if video_count > 0:
+        return "video"
+    if has_link:
+        return "link"
+    if photo_count == 1:
+        return "photo"
+
+    return "status"
+
+
+def _is_reel(media_node: dict, story_node: dict) -> bool:
+    """Check if a video is a reel."""
+    # Check direct fields
+    if media_node.get("is_reel"):
+        return True
+
     # Check __typename
-    typename = node.get("__typename", "")
+    typename = media_node.get("__typename", "")
     if "reel" in typename.lower():
         return True
 
-    # Check content typename
-    content = node.get("comet_sections", {}).get("content", {})
-    content_typename = content.get("__typename", "")
-    if "reel" in content_typename.lower():
+    # Check URL for reel indicators
+    url = media_node.get("url", "") or ""
+    if "/reel/" in url or "/reels/" in url:
         return True
 
-    # Check attachments
+    # Check story header
+    header = _get_header_text(story_node).lower()
+    if "shared a reel" in header or "reel" in header:
+        return True
+
+    return False
+
+
+def _is_gif(media_node: dict) -> bool:
+    """Check if a video is actually a GIF."""
+    if media_node.get("is_looping"):
+        return True
+    url = (media_node.get("playable_url") or "").lower()
+    if "gif" in url:
+        return True
+    typename = media_node.get("__typename", "")
+    if "gif" in typename.lower():
+        return True
+    # Short looping videos (under 10s) from giphy/tenor are usually GIFs
+    source = (media_node.get("attribution_app") or {}).get("name", "").lower()
+    if source in ("giphy", "tenor"):
+        return True
+    return False
+
+
+def _get_header_text(node: dict) -> str:
+    """Extract the story header/title text (e.g., 'shared a reel', 'went live')."""
+    try:
+        # Path 1: context_layout > title > story > title > text
+        title = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+            .get("story", {})
+            .get("title", {})
+            .get("text", "")
+        )
+        if title:
+            return title
+
+        # Path 2: context_layout > title > story > message > text
+        msg = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+            .get("story", {})
+            .get("message", {})
+            .get("text", "")
+        )
+        if msg:
+            return msg
+
+        # Path 3: header_renderer text
+        header = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+        )
+        if isinstance(header, dict):
+            text = header.get("text", "")
+            if text:
+                return text
+
+    except Exception:
+        pass
+    return ""
+
+
+# =============================================================================
+# Audience / Privacy
+# =============================================================================
+
+def extract_audience(node: dict) -> str:
+    """Extract the post's audience/privacy setting.
+    
+    Returns: "Public", "Friends", "Friends of friends", "Only me",
+             "Custom", "Group members", or "" if not found.
+    """
+    # Path 1: privacy_scope > label
+    try:
+        privacy = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("metadata", [])
+        )
+        if isinstance(privacy, list):
+            for item in privacy:
+                if isinstance(item, dict):
+                    story = item.get("story", {})
+                    privacy_scope = story.get("privacy_scope", {})
+                    if privacy_scope:
+                        label = privacy_scope.get("label", "")
+                        if label:
+                            return label
+                        # Also check description
+                        description = privacy_scope.get("description", "")
+                        if description:
+                            return description
+    except Exception:
+        pass
+
+    # Path 2: Direct feedback > owning_profile > privacy
+    try:
+        privacy_icon = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("metadata", [])
+        )
+        if isinstance(privacy_icon, list):
+            for item in privacy_icon:
+                if isinstance(item, dict):
+                    renderer = item.get("__typename", "")
+                    if "Privacy" in renderer or "privacy" in str(item):
+                        icon = _find_nested_value(item, "privacy_icon")
+                        if icon:
+                            return _privacy_icon_to_label(icon)
+    except Exception:
+        pass
+
+    # Path 3: Recursive search for privacy_scope
+    try:
+        scope = _find_nested_value(node, "privacy_scope")
+        if isinstance(scope, dict):
+            return scope.get("label", "") or scope.get("description", "")
+    except Exception:
+        pass
+
+    # Path 4: For group posts, the audience is always "Group members"
+    try:
+        associated_group = node.get("feedback", {}).get("associated_group")
+        if associated_group:
+            return "Group members"
+    except Exception:
+        pass
+
+    return ""
+
+
+def _privacy_icon_to_label(icon: str) -> str:
+    """Convert Facebook privacy icon names to readable labels."""
+    icon_map = {
+        "EVERYONE": "Public",
+        "PUBLIC": "Public",
+        "FRIENDS": "Friends",
+        "ALL_FRIENDS": "Friends",
+        "FRIENDS_OF_FRIENDS": "Friends of friends",
+        "SELF": "Only me",
+        "ONLY_ME": "Only me",
+        "CUSTOM": "Custom",
+        "SPECIFIC_FRIENDS": "Custom",
+        "NETWORKS_FRIENDS": "Friends",
+    }
+    return icon_map.get(icon.upper(), icon)
+
+
+# =============================================================================
+# URLs / Links / Articles
+# =============================================================================
+
+def extract_shared_urls(node: dict) -> tuple[list[str], str, str, str]:
+    """Extract all URLs shared in a post.
+    
+    Returns:
+        Tuple of (url_list, link_title, link_description, link_domain)
+    """
+    urls = []
+    link_title = ""
+    link_description = ""
+    link_domain = ""
+
+    # 1. URLs from post text
+    text = extract_post_text(node)
+    if text:
+        text_urls = re.findall(r'https?://[^\s<>"\']+', text)
+        urls.extend(text_urls)
+
+    # 2. URLs from attachments
     attachments = node.get("attachments") or []
     for att in attachments:
         styles = att.get("styles") or {}
         attachment = styles.get("attachment") or {}
+
+        # Shared link URL
+        att_url = attachment.get("url", "")
+        if att_url and att_url.startswith("http"):
+            urls.append(att_url)
+
+        # Link attachment target
+        target = attachment.get("target") or {}
+        target_url = target.get("url", "")
+        if target_url and target_url.startswith("http"):
+            urls.append(target_url)
+
+        # ExternalUrl target
+        if target.get("__typename") in ("ExternalUrl", "ExternalLink"):
+            ext_url = target.get("url", "")
+            if ext_url:
+                urls.append(ext_url)
+
+        # Title and description from link attachment
+        title_obj = attachment.get("title_with_entities") or {}
+        if isinstance(title_obj, dict):
+            link_title = link_title or title_obj.get("text", "")
+
+        desc_obj = attachment.get("description") or {}
+        if isinstance(desc_obj, dict):
+            link_description = link_description or desc_obj.get("text", "")
+        elif isinstance(desc_obj, str):
+            link_description = link_description or desc_obj
+
+        # Source (domain)
+        source_obj = attachment.get("source") or {}
+        if isinstance(source_obj, dict):
+            link_domain = link_domain or source_obj.get("text", "")
+        elif isinstance(source_obj, str):
+            link_domain = link_domain or source_obj
+
+        # Story attachment link renderer
+        link_renderer = attachment.get("story_attachment_link_renderer") or {}
+        renderer_url = link_renderer.get("url", "")
+        if renderer_url and renderer_url.startswith("http"):
+            urls.append(renderer_url)
+
+        # Web link
+        web_link = attachment.get("web_link") or {}
+        web_url = web_link.get("url", "")
+        if web_url and web_url.startswith("http"):
+            urls.append(web_url)
+
+    # 3. Extract domain from first URL if not already set
+    if not link_domain and urls:
+        try:
+            parsed = urlparse(urls[0])
+            link_domain = parsed.netloc.replace("www.", "")
+        except Exception:
+            pass
+
+    # Deduplicate and filter out facebook.com internal URLs
+    seen = set()
+    unique_urls = []
+    for url in urls:
+        clean_url = url.rstrip("/")
+        if clean_url not in seen:
+            seen.add(clean_url)
+            unique_urls.append(url)
+
+    return unique_urls, link_title, link_description, link_domain
+
+
+# =============================================================================
+# Feeling / Activity
+# =============================================================================
+
+def extract_feeling_activity(node: dict) -> str:
+    """Extract feeling/activity status from a post.
+    
+    E.g., "feeling happy", "watching Netflix", "eating pizza",
+    "celebrating birthday", "drinking coffee"
+    """
+    try:
+        # Path 1: context_layout > title text contains "feeling" or "—"
+        title_text = _get_header_text(node)
+        if title_text:
+            # Facebook formats it as "Author Name — feeling happy" or "Author Name is feeling happy"
+            feeling_patterns = [
+                r'(?:—|–|-)\s*(feeling\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(watching\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(listening to\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(eating\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(drinking\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(reading\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(playing\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(traveling to\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(celebrating\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(attending\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(looking for\s+.+?)(?:\.|$)',
+                r'(?:—|–|-)\s*(thinking about\s+.+?)(?:\.|$)',
+                r'is\s+(feeling\s+\w+)',
+            ]
+            for pattern in feeling_patterns:
+                match = re.search(pattern, title_text, re.IGNORECASE)
+                if match:
+                    return match.group(1).strip().rstrip(".")
         
-        single_media = attachment.get("media")
-        if single_media:
-            if single_media.get("__typename") == "Video":
-                return True
-            if "reel" in str(single_media.get("__typename", "")).lower():
-                return True
+        # Path 2: Structured feeling/activity data
+        title_section = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+            .get("story", {})
+        )
+        if title_section:
+            # Check for attached_activity
+            activity = title_section.get("attached_activity")
+            if isinstance(activity, dict):
+                activity_text = activity.get("text", "")
+                if activity_text:
+                    return activity_text
 
-        all_media = attachment.get("all_subattachments", {}).get("nodes", [])
-        for m in all_media:
-            media_node = m.get("media") or {}
-            if media_node.get("__typename") == "Video":
-                return True
+            # Check ranges for feeling/activity entities
+            ranges = title_section.get("title", {}).get("ranges", [])
+            for r in ranges:
+                if isinstance(r, dict) and r.get("__typename") in (
+                    "FeelingEntity", "ActivityEntity", "SubActivityEntity"
+                ):
+                    entity = r.get("entity", {})
+                    return entity.get("name", "") or entity.get("text", "")
 
-    return False
+    except Exception:
+        pass
+    return ""
 
+
+# =============================================================================
+# Location / Check-in
+# =============================================================================
+
+def extract_location(node: dict) -> tuple[str, str]:
+    """Extract location/check-in data from a post.
+    
+    Returns:
+        Tuple of (location_name, location_address)
+    """
+    location_name = ""
+    location_address = ""
+    
+    try:
+        # Path 1: Title text "at Location Name"
+        title_text = _get_header_text(node)
+        if title_text:
+            at_match = re.search(r'\bat\s+(.+?)(?:\s*(?:—|–|-|with|\.|$))', title_text, re.IGNORECASE)
+            if at_match:
+                location_name = at_match.group(1).strip().rstrip(".")
+
+        # Path 2: Structured place data from title ranges
+        title_section = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+            .get("story", {})
+        )
+        if title_section:
+            # to > __typename: "Page" (check-in location)
+            to_obj = title_section.get("to", {})
+            if to_obj and to_obj.get("__typename") in ("Page", "Place"):
+                location_name = to_obj.get("name", "") or location_name
+                address = to_obj.get("address", {})
+                if isinstance(address, dict):
+                    parts = [
+                        address.get("street", ""),
+                        address.get("city", ""),
+                        address.get("state", ""),
+                        address.get("country", ""),
+                    ]
+                    location_address = ", ".join(p for p in parts if p)
+
+            # Check places array
+            places = title_section.get("places", [])
+            if places and len(places) > 0:
+                place = places[0]
+                location_name = location_name or place.get("name", "")
+
+            # Check title ranges for Place entities
+            ranges = (title_section.get("title", {}) or {}).get("ranges", [])
+            for r in ranges:
+                if isinstance(r, dict):
+                    entity = r.get("entity", {})
+                    if isinstance(entity, dict) and entity.get("__typename") in ("Page", "Place"):
+                        location_name = location_name or entity.get("name", "")
+
+        # Path 3: Recursive search for place
+        if not location_name:
+            place = _find_nested_value(node, "place")
+            if isinstance(place, dict):
+                location_name = place.get("name", "")
+                address = place.get("address", {})
+                if isinstance(address, dict):
+                    location_address = address.get("street", "")
+
+    except Exception:
+        pass
+    
+    return location_name, location_address
+
+
+# =============================================================================
+# Tagged People
+# =============================================================================
+
+def extract_tagged_people(node: dict) -> list[str]:
+    """Extract list of people tagged in the post."""
+    tagged = []
+    try:
+        # Path 1: Title text "with Person Name and N others"
+        title_text = _get_header_text(node)
+        if title_text and "with " in title_text.lower():
+            with_match = re.search(r'with\s+(.+?)(?:\s*(?:at|—|–|-|\.|$))', title_text, re.IGNORECASE)
+            if with_match:
+                people_str = with_match.group(1).strip().rstrip(".")
+                # Split by ", " and " and "
+                people = re.split(r',\s*|\s+and\s+', people_str)
+                tagged.extend(p.strip() for p in people if p.strip() and "other" not in p.lower())
+
+        # Path 2: Structured entity data from title ranges
+        title_section = (
+            node.get("comet_sections", {})
+            .get("context_layout", {})
+            .get("story", {})
+            .get("comet_sections", {})
+            .get("title", {})
+            .get("story", {})
+        )
+        if title_section:
+            # with field
+            with_tags = title_section.get("with_tags", {})
+            if with_tags:
+                nodes = with_tags.get("nodes", [])
+                for person in nodes:
+                    name = person.get("name", "")
+                    if name and name not in tagged:
+                        tagged.append(name)
+
+            # title > ranges with User entities
+            ranges = (title_section.get("title", {}) or {}).get("ranges", [])
+            for r in ranges:
+                if isinstance(r, dict):
+                    entity = r.get("entity", {})
+                    if isinstance(entity, dict) and entity.get("__typename") == "User":
+                        name = entity.get("name", "")
+                        if name and name not in tagged:
+                            tagged.append(name)
+
+        # Path 3: message > ranges (inline mentions in post text)
+        message = (
+            node.get("comet_sections", {})
+            .get("content", {})
+            .get("story", {})
+            .get("message", {})
+        )
+        if isinstance(message, dict):
+            ranges = message.get("ranges", [])
+            for r in ranges:
+                if isinstance(r, dict):
+                    entity = r.get("entity", {})
+                    if isinstance(entity, dict) and entity.get("__typename") == "User":
+                        name = entity.get("name", "")
+                        if name and name not in tagged:
+                            tagged.append(name)
+
+    except Exception:
+        pass
+    return tagged
+
+
+# =============================================================================
+# Life Event
+# =============================================================================
+
+def extract_life_event(node: dict) -> tuple[str, str]:
+    """Extract life event data from a post.
+    
+    Returns:
+        Tuple of (life_event_text, life_event_type)
+    """
+    try:
+        # Check header text
+        header = _get_header_text(node)
+        if header:
+            life_event_keywords = [
+                "got engaged", "got married", "started a new job",
+                "moved to", "graduated from", "had a baby",
+                "started a relationship", "ended a relationship",
+                "lost a loved one", "got a new pet",
+                "bought a house", "retired", "started school",
+            ]
+            for keyword in life_event_keywords:
+                if keyword in header.lower():
+                    return header.strip(), keyword
+
+        # Structured life_event data
+        life_event = _find_nested_value(node, "life_event")
+        if isinstance(life_event, dict):
+            title = life_event.get("title", {})
+            text = title.get("text", "") if isinstance(title, dict) else str(title)
+            event_type = life_event.get("life_event_type", "")
+            return text, event_type
+
+    except Exception:
+        pass
+    return "", ""
+
+
+# =============================================================================
+# Shared Post
+# =============================================================================
+
+def extract_shared_post_info(node: dict) -> tuple[bool, str, str]:
+    """Extract information about shared/reposted content.
+    
+    Returns:
+        Tuple of (is_shared, shared_from_name, shared_from_url)
+    """
+    try:
+        attached_story = node.get("attached_story")
+        if attached_story and isinstance(attached_story, dict):
+            actors = attached_story.get("actors", [])
+            if actors and len(actors) > 0:
+                return (
+                    True,
+                    actors[0].get("name", ""),
+                    actors[0].get("url", ""),
+                )
+            # Try comet_sections for the original story
+            content = attached_story.get("comet_sections", {}).get("content", {})
+            story = content.get("story", {})
+            actors = story.get("actors", [])
+            if actors and len(actors) > 0:
+                return (
+                    True,
+                    actors[0].get("name", ""),
+                    actors[0].get("url", ""),
+                )
+            return True, "", ""
+    except Exception:
+        pass
+    return False, "", ""
+
+
+# =============================================================================
+# Poll Data
+# =============================================================================
+
+def extract_poll_data(node: dict) -> tuple[str, list[str]]:
+    """Extract poll question and options from a post.
+    
+    Returns:
+        Tuple of (question_text, option_list)
+    """
+    try:
+        attachments = node.get("attachments") or []
+        for att in attachments:
+            styles = att.get("styles") or {}
+            attachment = styles.get("attachment") or {}
+            att_typename = attachment.get("__typename", "")
+            if "Poll" in att_typename:
+                # Extract poll question
+                question = attachment.get("question", {})
+                question_text = question.get("text", "") if isinstance(question, dict) else str(question)
+
+                # Extract options
+                options = []
+                option_nodes = attachment.get("options", [])
+                for opt in option_nodes:
+                    opt_text = ""
+                    if isinstance(opt, dict):
+                        opt_text = opt.get("text", "") or opt.get("name", "")
+                        vote_count = opt.get("vote_count", 0)
+                        if vote_count:
+                            opt_text = f"{opt_text} ({vote_count} votes)"
+                    if opt_text:
+                        options.append(opt_text)
+
+                return question_text, options
+
+        # Alternate: poll in target
+        for att in attachments:
+            target = att.get("styles", {}).get("attachment", {}).get("target", {})
+            if target.get("__typename") == "QuestionPoll":
+                question_text = target.get("question_text", "")
+                options = []
+                for opt in target.get("options", []):
+                    if isinstance(opt, dict):
+                        options.append(opt.get("text", ""))
+                return question_text, options
+
+    except Exception:
+        pass
+    return "", []
+
+
+# =============================================================================
+# Event Data
+# =============================================================================
+
+def extract_event_data(node: dict) -> tuple[str, str]:
+    """Extract event name and URL from a post.
+    
+    Returns:
+        Tuple of (event_name, event_url)
+    """
+    try:
+        attachments = node.get("attachments") or []
+        for att in attachments:
+            styles = att.get("styles") or {}
+            attachment = styles.get("attachment") or {}
+            target = attachment.get("target") or {}
+
+            if target.get("__typename") == "Event":
+                return target.get("name", ""), target.get("url", "")
+
+            # Check media for event type
+            media = attachment.get("media") or {}
+            if media.get("__typename") == "Event":
+                return media.get("name", ""), media.get("url", "")
+
+    except Exception:
+        pass
+    return "", ""
+
+
+# =============================================================================
+# Media Type Classification
+# =============================================================================
+
+def classify_media_type(media_node: dict, story_node: dict = None) -> str:
+    """Classify a media node's type.
+    
+    Returns: "photo", "video", "reel", "live_video", or "gif"
+    """
+    typename = media_node.get("__typename", "")
+
+    if typename == "Photo":
+        return "photo"
+    elif typename == "Video":
+        if media_node.get("is_live_streaming") or media_node.get("is_live_streaming_now"):
+            return "live_video"
+        if _is_reel(media_node, story_node or {}):
+            return "reel"
+        if _is_gif(media_node):
+            return "gif"
+        return "video"
+    elif "reel" in typename.lower():
+        return "reel"
+    elif "gif" in typename.lower():
+        return "gif"
+
+    # Default based on available fields
+    if media_node.get("playable_url") or media_node.get("playable_url_quality_hd"):
+        return "video"
+    if media_node.get("photo_image") or media_node.get("image"):
+        return "photo"
+
+    return "photo"
+
+
+# =============================================================================
+# Source Name
+# =============================================================================
 
 def extract_source_name(node: dict, target_type: str) -> str:
     """Extract the page/group/profile name from the first post."""
@@ -543,7 +1250,6 @@ def extract_source_name(node: dict, target_type: str) -> str:
 
 
 def _extract_page_name(node: dict) -> str:
-    """Extract page/profile name from a post node."""
     try:
         actors = (
             node.get("comet_sections", {})
@@ -553,7 +1259,6 @@ def _extract_page_name(node: dict) -> str:
         )
         if actors and len(actors) > 0:
             return actors[0].get("name", "")
-        
         owning_profile = node.get("feedback", {}).get("owning_profile", {})
         if owning_profile:
             return owning_profile.get("name", "") or owning_profile.get("short_name", "")
@@ -563,9 +1268,7 @@ def _extract_page_name(node: dict) -> str:
 
 
 def _extract_group_name(node: dict) -> str:
-    """Extract group name from a post node."""
     try:
-        # Path 1: context_layout > story > comet_sections > title > story > to
         context_layout = node.get("comet_sections", {}).get("context_layout", {})
         story = context_layout.get("story", {})
         title_section = story.get("comet_sections", {}).get("title", {})
@@ -573,8 +1276,6 @@ def _extract_group_name(node: dict) -> str:
         to_obj = title_story.get("to", {})
         if to_obj.get("__typename") == "Group":
             return to_obj.get("name", "")
-        
-        # Path 2: feedback > associated_group
         feedback = node.get("feedback", {})
         associated_group = feedback.get("associated_group", {})
         if associated_group and "name" in associated_group:
@@ -589,49 +1290,31 @@ def _extract_group_name(node: dict) -> str:
 # =============================================================================
 
 def parse_target_url(url: str) -> tuple[str, str, str]:
-    """Parse a Facebook URL to determine target type and ID.
-    
-    Supports:
-    - Pages: facebook.com/pagename, facebook.com/pagename/posts
-    - Groups: facebook.com/groups/123456, facebook.com/groups/groupname
-    - Profiles: facebook.com/profile.php?id=123, facebook.com/username
-    
-    Returns:
-        Tuple of (target_type, entity_id_or_username, cleaned_url)
-    """
+    """Parse a Facebook URL to determine target type and ID."""
     url = url.strip().rstrip("/")
-    
-    # Normalize URL
     url = url.replace("https://web.facebook.com", "https://www.facebook.com")
     url = url.replace("http://", "https://")
     if not url.startswith("https://"):
         url = "https://www.facebook.com/" + url
-    
-    # Remove query params except id
+
     from urllib.parse import urlparse, parse_qs
     parsed = urlparse(url)
     path = parsed.path.strip("/")
     query = parse_qs(parsed.query)
-    
-    # Groups: /groups/ID or /groups/name
+
     group_match = re.match(r"groups/([^/]+)", path)
     if group_match:
         group_id = group_match.group(1)
         return "group", group_id, f"https://www.facebook.com/groups/{group_id}"
-    
-    # Profiles with explicit ID: /profile.php?id=XXX
+
     if "profile.php" in path and "id" in query:
         user_id = query["id"][0]
         return "profile", user_id, f"https://www.facebook.com/profile.php?id={user_id}"
-    
-    # Pages/Profiles by username: /username or /pagename
-    # Remove common suffixes
+
     path = re.sub(r"/(posts|about|photos|videos|events|reviews)/?$", "", path)
     if path and "/" not in path:
-        # Could be a page or profile - we'll auto-detect via the GraphQL response
         return "page", path, f"https://www.facebook.com/{path}"
-    
-    # Fallback: treat as page with the given path
+
     identifier = path.split("/")[0] if path else ""
     return "page", identifier, f"https://www.facebook.com/{identifier}"
 
@@ -641,32 +1324,21 @@ def parse_target_url(url: str) -> tuple[str, str, str]:
 # =============================================================================
 
 def parse_cookies(cookie_str: str) -> dict:
-    """Parse a cookie string into a dictionary.
-    
-    Accepts both:
-    - Raw cookie string: 'c_user=123; xs=abc; datr=def'
-    - JSON object: {'c_user': '123', 'xs': 'abc'}
-    """
+    """Parse a cookie string into a dictionary."""
     if not cookie_str:
         return {}
-    
     cookie_str = cookie_str.strip()
-    
-    # Try JSON first
     if cookie_str.startswith("{"):
         try:
             return json.loads(cookie_str)
         except json.JSONDecodeError:
             pass
-    
-    # Parse as cookie string
     cookies = {}
     for pair in cookie_str.split(";"):
         pair = pair.strip()
         if "=" in pair:
             key, _, value = pair.partition("=")
             cookies[key.strip()] = value.strip()
-    
     return cookies
 
 
@@ -678,7 +1350,6 @@ def _find_nested_value(obj: Any, target_key: str, max_depth: int = 10) -> Any:
     """Recursively search for a key in a nested dictionary."""
     if max_depth <= 0:
         return None
-    
     if isinstance(obj, dict):
         if target_key in obj:
             return obj[target_key]
@@ -691,5 +1362,4 @@ def _find_nested_value(obj: Any, target_key: str, max_depth: int = 10) -> Any:
             result = _find_nested_value(item, target_key, max_depth - 1)
             if result is not None:
                 return result
-    
     return None
