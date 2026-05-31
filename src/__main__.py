@@ -228,3 +228,7 @@ async def main() -> None:
         )
 
         await engine.close()
+
+
+# This is what actually runs when `python -m src` is executed
+asyncio.run(main())
