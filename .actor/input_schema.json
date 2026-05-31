@@ -3,7 +3,7 @@
   "description": "Configure the Facebook Posts Scraper to extract ALL post types from pages, groups, and profiles.",
   "type": "object",
   "schemaVersion": 1,
-  "required": ["targetUrl", "cookies", "fbDtsg"],
+  "required": ["targetUrl", "cookies"],
   "properties": {
     "targetUrl": {
       "title": "Facebook URL",
@@ -17,16 +17,16 @@
     "cookies": {
       "title": "Facebook Cookies",
       "type": "string",
-      "description": "Your Facebook session cookies. Required for authenticated access.\n\nHow to get cookies:\n1. Open Facebook in Chrome\n2. Press F12 → Application tab → Cookies → www.facebook.com\n3. Copy the values of: c_user, xs, datr, fr\n4. Paste as: c_user=VALUE; xs=VALUE; datr=VALUE; fr=VALUE\n\nAlternatively, paste the entire cookie string from a Network request.",
+      "description": "Your Facebook session cookies. Required for authenticated access.\n\nSupported formats (paste any one):\n• Header string: c_user=VALUE; xs=VALUE; datr=VALUE; fr=VALUE\n• JSON array: from Cookie Editor extension (Export → JSON)\n• Netscape format: from cookies.txt extension\n\nMust contain c_user and xs cookies at minimum.",
       "editor": "textarea",
       "isSecret": true,
       "sectionCaption": "Authentication",
       "sectionDescription": "Facebook session credentials (required for access to content)"
     },
     "fbDtsg": {
-      "title": "fb_dtsg Token",
+      "title": "fb_dtsg Token (Optional)",
       "type": "string",
-      "description": "Facebook CSRF protection token.\n\nHow to find it:\n1. Open Facebook in Chrome\n2. Press F12 → Network tab\n3. Refresh the page or click anything\n4. Filter requests to 'graphql'\n5. Click any POST request → Payload tab\n6. Look for 'fb_dtsg' in the form data",
+      "description": "Facebook CSRF token. Leave empty to auto-fetch it from your cookies (recommended).\n\nThe scraper will automatically extract this token by loading Facebook with your cookies. Only provide it manually if auto-fetch fails.",
       "editor": "textfield",
       "isSecret": true
     },

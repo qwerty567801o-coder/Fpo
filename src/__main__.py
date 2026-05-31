@@ -63,12 +63,8 @@ async def main() -> None:
             log.error("❌ cookies is required")
             await Actor.fail(status_message="cookies is required — see README for how to get them")
             return
-        if not fb_dtsg:
-            log.error("❌ fbDtsg is required")
-            await Actor.fail(status_message="fbDtsg is required — see README for how to get it")
-            return
 
-        # Parse cookies
+        # Parse cookies (supports Netscape, JSON array, JSON object, header string)
         cookies = parse_cookies(cookie_str)
         if "c_user" not in cookies:
             log.error("❌ cookies must contain 'c_user'")
@@ -98,9 +94,24 @@ async def main() -> None:
 
         engine = GraphQLEngine(
             cookies=cookies,
-            fb_dtsg=fb_dtsg,
+            fb_dtsg=fb_dtsg or "",
             proxy_manager=proxy_manager,
         )
+
+        # Auto-fetch fb_dtsg if not provided
+        if not fb_dtsg:
+            log.info("ℹ️ No fb_dtsg provided — auto-fetching from Facebook...")
+            fetched_token = await engine.auto_fetch_fb_dtsg()
+            if not fetched_token:
+                log.error("❌ Could not auto-fetch fb_dtsg. Please provide it manually.")
+                await Actor.fail(
+                    status_message="Could not auto-fetch fb_dtsg. Please provide it manually — see README."
+                )
+                await engine.close()
+                return
+            fb_dtsg = fetched_token
+        else:
+            log.info("🔑 Using provided fb_dtsg token")
 
         # Resolve entity ID if needed
         if not entity_id.isdigit():

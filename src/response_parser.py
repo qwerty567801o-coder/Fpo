@@ -1324,21 +1324,75 @@ def parse_target_url(url: str) -> tuple[str, str, str]:
 # =============================================================================
 
 def parse_cookies(cookie_str: str) -> dict:
-    """Parse a cookie string into a dictionary."""
+    """Parse cookies from ANY format into a simple {name: value} dictionary.
+    
+    Supports:
+    1. Netscape HTTP Cookie File format (tab-separated, from browser extensions)
+    2. JSON array format (from Cookie Editor / cookie exporter extensions)
+    3. JSON object format ({"name": "value"})
+    4. Header string format (name=value; name=value)
+    """
     if not cookie_str:
         return {}
     cookie_str = cookie_str.strip()
-    if cookie_str.startswith("{"):
+
+    # --- Format 1: JSON array from cookie exporter extensions ---
+    # [{"domain":".facebook.com","name":"datr","value":"abc123"}, ...]
+    if cookie_str.startswith("["):
         try:
-            return json.loads(cookie_str)
+            cookie_list = json.loads(cookie_str)
+            cookies = {}
+            for item in cookie_list:
+                if isinstance(item, dict) and "name" in item and "value" in item:
+                    # Only include facebook.com cookies
+                    domain = item.get("domain", "")
+                    if "facebook.com" in domain or not domain:
+                        cookies[item["name"]] = item["value"]
+            if cookies:
+                log.info(f"🍪 Parsed {len(cookies)} cookies from JSON array format")
+                return cookies
         except json.JSONDecodeError:
             pass
+
+    # --- Format 2: JSON object ---
+    # {"c_user": "123", "xs": "abc"}
+    if cookie_str.startswith("{"):
+        try:
+            cookies = json.loads(cookie_str)
+            if isinstance(cookies, dict):
+                log.info(f"🍪 Parsed {len(cookies)} cookies from JSON object format")
+                return cookies
+        except json.JSONDecodeError:
+            pass
+
+    # --- Format 3: Netscape HTTP Cookie File ---
+    # .facebook.com\tTRUE\t/\tTRUE\t1814781900\tdatr\tzAccakdve75Q5nFvBLD_qM43
+    if "\t" in cookie_str and (".facebook.com" in cookie_str or "# Netscape" in cookie_str or "# HTTP Cookie" in cookie_str):
+        cookies = {}
+        for line in cookie_str.split("\n"):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) >= 7:
+                domain = parts[0]
+                name = parts[5]
+                value = parts[6]
+                if "facebook.com" in domain:
+                    cookies[name] = value
+        if cookies:
+            log.info(f"🍪 Parsed {len(cookies)} cookies from Netscape format")
+            return cookies
+
+    # --- Format 4: Header string (key=value; key=value) ---
     cookies = {}
     for pair in cookie_str.split(";"):
         pair = pair.strip()
         if "=" in pair:
             key, _, value = pair.partition("=")
             cookies[key.strip()] = value.strip()
+    if cookies:
+        log.info(f"🍪 Parsed {len(cookies)} cookies from header string format")
     return cookies
 
 
