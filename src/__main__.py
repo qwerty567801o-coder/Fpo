@@ -54,6 +54,21 @@ async def main() -> None:
         excel_export = actor_input.get("excelExport", True)
         excel_photo_mode = actor_input.get("excelPhotoMode", "hyperlinks")
 
+        # Date filter
+        start_date = actor_input.get("startDate", "").strip()
+        end_date = actor_input.get("endDate", "").strip()
+
+        # AI Analysis
+        enable_ai = actor_input.get("enableAIAnalysis", False)
+        ai_provider = actor_input.get("aiProvider", "gemini")
+        ai_api_key = actor_input.get("aiApiKey", "").strip()
+        ai_api_url = actor_input.get("aiApiUrl", "").strip()
+
+        # Google Drive
+        gdrive_enabled = actor_input.get("gdriveEnabled", False)
+        gdrive_creds_str = actor_input.get("gdriveCredentials", "").strip()
+        gdrive_upload_videos = actor_input.get("gdriveUploadVideos", False)
+
         # Validate required fields
         if not target_url:
             log.error("❌ targetUrl is required")
@@ -127,6 +142,42 @@ async def main() -> None:
 
         excel_exporter = ExcelExporter(photo_mode=excel_photo_mode) if excel_export else None
 
+        # Initialize AI analyzer (optional)
+        ai_analyzer = None
+        if enable_ai and ai_api_key:
+            try:
+                from .ai_analyzer import AIAnalyzer
+                ai_analyzer = AIAnalyzer(
+                    provider=ai_provider,
+                    api_key=ai_api_key,
+                    api_url=ai_api_url,
+                )
+                log.info(f"🤖 AI analysis enabled (provider: {ai_provider})")
+            except Exception as e:
+                log.warning(f"⚠️ Could not initialize AI analyzer: {e}")
+        elif enable_ai and not ai_api_key:
+            log.warning("⚠️ AI analysis enabled but no API key provided. Skipping.")
+
+        # Initialize GDrive uploader (optional)
+        gdrive_uploader = None
+        if gdrive_enabled and gdrive_creds_str:
+            try:
+                from .gdrive_uploader import GDriveUploader
+                gdrive_creds_list = json.loads(gdrive_creds_str)
+                if isinstance(gdrive_creds_list, dict):
+                    gdrive_creds_list = [gdrive_creds_list]  # Wrap single account
+                gdrive_uploader = GDriveUploader(
+                    credentials_list=gdrive_creds_list,
+                    source_name=entity_id,  # Will be updated with real name later
+                    source_type=target_type,
+                )
+                await gdrive_uploader.initialize()
+                log.info(f"☁️ Google Drive upload enabled ({len(gdrive_creds_list)} account(s))")
+            except json.JSONDecodeError:
+                log.warning("⚠️ Invalid gdriveCredentials JSON. Skipping Drive upload.")
+            except Exception as e:
+                log.warning(f"⚠️ Could not initialize GDrive uploader: {e}")
+
         # =================================================================
         # 3. Scrape ALL Posts
         # =================================================================
@@ -137,17 +188,51 @@ async def main() -> None:
             entity_id=entity_id,
             include_comments=include_comments,
             include_media=include_media,
+            start_date=start_date,
+            end_date=end_date,
+            ai_analyzer=ai_analyzer,
         )
 
         all_posts = []
 
         async def on_post_scraped(post, total, limit):
-            """Callback — push to dataset + add to Excel immediately."""
+            """Callback — push to dataset + add to Excel + upload to GDrive."""
             all_posts.append(post)
             await Actor.push_data(post.to_dataset_dict())
 
             if excel_exporter:
                 excel_exporter.add_post(post)
+
+            # Upload post media to Google Drive
+            if gdrive_uploader and post.media:
+                try:
+                    # Update source name if we have it now
+                    if scraper.get_source_name() and not gdrive_uploader._source_name_updated:
+                        gdrive_uploader.update_source_name(scraper.get_source_name())
+                        gdrive_uploader._source_name_updated = True
+
+                    media_urls = []
+                    for m in post.media:
+                        url = m.url or m.thumbnail_url
+                        if not url:
+                            continue
+                        # Skip video files unless upload_videos is enabled
+                        if m.type in ("video", "reel", "live_video") and not gdrive_upload_videos:
+                            # Still upload the thumbnail if available
+                            if m.thumbnail_url:
+                                media_urls.append(m.thumbnail_url)
+                            continue
+                        media_urls.append(url)
+
+                    if media_urls:
+                        folder_link = await gdrive_uploader.upload_post_media(
+                            post_code=post.post_code,
+                            media_urls=media_urls,
+                        )
+                        if folder_link:
+                            post.gdrive_folder_link = folder_link
+                except Exception as e:
+                    log.warning(f"⚠️ GDrive upload failed for {post.post_code}: {e}")
 
             limit_str = str(limit) if limit > 0 else "∞"
             await Actor.set_status_message(
@@ -188,6 +273,18 @@ async def main() -> None:
             log.info(f"   Rows: {excel_exporter.get_stats()['total_rows']}")
             log.info(f"   Sheets: {excel_exporter.get_stats()['total_sheets']}")
 
+            # Upload Excel to GDrive
+            if gdrive_uploader:
+                try:
+                    excel_link = await gdrive_uploader.upload_excel(
+                        excel_bytes=excel_bytes,
+                        filename=filename,
+                    )
+                    if excel_link:
+                        log.info(f"☁️ Excel uploaded to GDrive: {excel_link}")
+                except Exception as e:
+                    log.warning(f"⚠️ Failed to upload Excel to GDrive: {e}")
+
         # =================================================================
         # 5. Final Stats
         # =================================================================
@@ -221,6 +318,24 @@ async def main() -> None:
             log.info(
                 f"  Comments:          {stats['comments']['total_comments']}\n"
                 f"  Replies:           {stats['comments']['total_replies']}"
+            )
+
+        # AI stats
+        if ai_analyzer:
+            ai_stats = ai_analyzer.get_stats()
+            log.info(
+                f"  AI analyzed:       {ai_stats['total_analyzed']}\n"
+                f"  AI failed:         {ai_stats['total_failed']}\n"
+                f"  AI skipped:        {ai_stats['total_skipped']}"
+            )
+
+        # GDrive stats
+        if gdrive_uploader:
+            gd_stats = gdrive_uploader.get_stats()
+            log.info(
+                f"  GDrive uploads:    {gd_stats.get('total_uploads', 0)}\n"
+                f"  GDrive account:    {gd_stats.get('current_account', 'N/A')}\n"
+                f"  GDrive rotations:  {gd_stats.get('total_rotations', 0)}"
             )
 
         await Actor.set_status_message(

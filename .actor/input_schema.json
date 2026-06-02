@@ -108,6 +108,71 @@
       "enum": ["hyperlinks", "none"],
       "enumTitles": ["Clickable URL Links", "No Media Links"],
       "editor": "select"
+    },
+    "startDate": {
+      "title": "Start Date",
+      "type": "string",
+      "description": "Only scrape posts from this date onward (inclusive). Format: YYYY-MM-DD. Leave empty for no start limit.\n\nExample: 2026-05-01",
+      "editor": "textfield",
+      "sectionCaption": "Date Filter",
+      "sectionDescription": "Filter posts by date range. Posts outside this range will be skipped."
+    },
+    "endDate": {
+      "title": "End Date",
+      "type": "string",
+      "description": "Only scrape posts up to this date (inclusive). Format: YYYY-MM-DD. Leave empty for no end limit.\n\nExample: 2026-05-31",
+      "editor": "textfield"
+    },
+    "enableAIAnalysis": {
+      "title": "Enable AI Image Analysis",
+      "type": "boolean",
+      "description": "Use AI to analyze post images and generate accurate descriptions. Replaces Facebook's often-inaccurate accessibility captions with real AI vision descriptions. Results stored in 'ai_caption' and 'ai_analysis' fields.\n\nRequires an API key (Gemini is free).",
+      "default": false,
+      "sectionCaption": "AI Analysis (Optional)",
+      "sectionDescription": "Use AI vision to generate accurate image/video descriptions. Supports Gemini (free), OpenAI, Grok, and Claude."
+    },
+    "aiProvider": {
+      "title": "AI Provider",
+      "type": "string",
+      "description": "Which AI vision provider to use.\n\n• Gemini: FREE (1500 images/day) — get key at ai.google.dev\n• OpenAI: Paid — uses GPT-4o vision\n• Grok: Paid — uses Grok-2 Vision\n• Claude: Paid — uses Claude Sonnet",
+      "default": "gemini",
+      "enum": ["gemini", "openai", "grok", "claude"],
+      "enumTitles": ["Gemini 2.0 Flash (FREE)", "OpenAI GPT-4o", "Grok-2 Vision", "Claude Sonnet"],
+      "editor": "select"
+    },
+    "aiApiKey": {
+      "title": "AI API Key",
+      "type": "string",
+      "description": "API key for your chosen AI provider.\n\nFor Gemini (free): Go to ai.google.dev → Get API Key → copy it here.\nFor OpenAI: platform.openai.com/api-keys\nFor Grok: console.x.ai\nFor Claude: console.anthropic.com",
+      "editor": "textfield",
+      "isSecret": true
+    },
+    "aiApiUrl": {
+      "title": "AI API URL (Optional)",
+      "type": "string",
+      "description": "Custom API endpoint URL. Only needed for self-hosted or custom AI providers. Leave empty for default provider URLs.",
+      "editor": "textfield"
+    },
+    "gdriveEnabled": {
+      "title": "Upload to Google Drive",
+      "type": "boolean",
+      "description": "Upload scraped images and Excel file to Google Drive. Supports multiple Drive accounts with automatic rotation when storage is full.",
+      "default": false,
+      "sectionCaption": "Google Drive Upload (Optional)",
+      "sectionDescription": "Auto-upload media and Excel to Google Drive. Supports multiple accounts with auto-rotation when one fills up."
+    },
+    "gdriveCredentials": {
+      "title": "Google Drive Service Account Credentials",
+      "type": "string",
+      "description": "JSON array of Google service account credential objects. Each object should be a full service account key JSON.\n\nFormat: [{...account1...}, {...account2...}]\n\nTo set up:\n1. Go to console.cloud.google.com\n2. Create a project → Enable Drive API + Gmail API\n3. Create a Service Account → Create Key (JSON)\n4. Share your Google Drive folder with the service account email\n5. Paste the JSON key here (wrap in array brackets for multiple accounts)",
+      "editor": "textarea",
+      "isSecret": true
+    },
+    "gdriveUploadVideos": {
+      "title": "Upload Videos to Drive",
+      "type": "boolean",
+      "description": "Also download and upload video files to Google Drive. WARNING: This can use a lot of storage and bandwidth. Videos can be 10-500MB each.",
+      "default": false
     }
   }
 }

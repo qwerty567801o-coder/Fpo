@@ -17,6 +17,7 @@ class MediaItem:
     width: Optional[int] = None
     height: Optional[int] = None
     accessibility_caption: str = ""
+    ai_caption: str = ""  # AI-generated description (more accurate than accessibility_caption)
     duration_seconds: Optional[float] = None
     view_count: Optional[int] = None
 
@@ -73,6 +74,7 @@ class AuthorInfo:
 @dataclass
 class PostData:
     """Represents a complete Facebook post with ALL extracted data."""
+    post_code: str = ""  # Unique identifier: POST_001_1527152642793320 (matches GDrive folder name)
     post_id: str = ""
     feedback_id: str = ""
     post_url: str = ""
@@ -126,6 +128,12 @@ class PostData:
 
     # Comments (optional)
     comments: list = field(default_factory=list)
+
+    # AI Analysis (optional)
+    ai_analysis: str = ""  # Combined AI description of all media in the post
+
+    # GDrive
+    gdrive_folder_link: str = ""  # Link to the post's folder in Google Drive
 
     # Metadata
     source_type: str = ""
@@ -191,6 +199,7 @@ class PostData:
     def to_dataset_dict(self) -> dict:
         """Convert to a flat dictionary suitable for Apify Dataset."""
         return {
+            "post_code": self.post_code,
             "post_id": self.post_id,
             "post_url": self.post_url,
             "post_type": self.post_type,
@@ -246,6 +255,9 @@ class PostData:
             "event_url": self.event_url,
             # Comments
             "comments": [c.to_dict() for c in self.comments] if self.comments else [],
+            # AI Analysis
+            "ai_analysis": self.ai_analysis,
+            "gdrive_folder_link": self.gdrive_folder_link,
             # Meta
             "source_type": self.source_type,
             "source_name": self.source_name,
@@ -255,6 +267,7 @@ class PostData:
     def to_excel_row(self) -> list:
         """Convert to a flat list for Excel row."""
         return [
+            self.post_code,
             self.post_id,
             self.post_url,
             self.post_type,
@@ -300,6 +313,9 @@ class PostData:
             self.poll_options_str,
             # Event
             self.event_name,
+            # AI
+            self.ai_analysis,
+            self.gdrive_folder_link,
             # Meta
             self.source_type,
             self.source_name,
@@ -308,6 +324,7 @@ class PostData:
 
 # Excel header row matching to_excel_row() order
 EXCEL_HEADERS = [
+    "Post Code",
     "Post ID",
     "Post URL",
     "Post Type",
@@ -353,6 +370,9 @@ EXCEL_HEADERS = [
     "Poll Options",
     # Event
     "Event Name",
+    # AI
+    "AI Analysis",
+    "GDrive Folder Link",
     # Meta
     "Source Type",
     "Source Name",

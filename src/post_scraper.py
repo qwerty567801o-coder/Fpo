@@ -9,6 +9,7 @@ location, tagged people, life events, polls, events, shared posts.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Optional
 
 from .constants import (
@@ -62,6 +63,9 @@ class PostScraper:
         entity_id: str,
         include_comments: bool = False,
         include_media: bool = True,
+        start_date: str = "",
+        end_date: str = "",
+        ai_analyzer=None,
     ):
         self.engine = graphql_engine
         self.rate_limiter = rate_limiter
@@ -69,6 +73,24 @@ class PostScraper:
         self.entity_id = entity_id
         self.include_comments = include_comments
         self.include_media = include_media
+        self.ai_analyzer = ai_analyzer
+
+        # Date filter (parsed to timestamps for fast comparison)
+        self._start_ts = 0
+        self._end_ts = 0
+        if start_date:
+            try:
+                self._start_ts = int(datetime.strptime(start_date, "%Y-%m-%d").timestamp())
+                log.info(f"📅 Start date filter: {start_date}")
+            except ValueError:
+                log.warning(f"⚠️ Invalid startDate format: {start_date} (expected YYYY-MM-DD)")
+        if end_date:
+            try:
+                # End of the end_date day (23:59:59)
+                self._end_ts = int(datetime.strptime(end_date, "%Y-%m-%d").timestamp()) + 86399
+                log.info(f"📅 End date filter: {end_date}")
+            except ValueError:
+                log.warning(f"⚠️ Invalid endDate format: {end_date} (expected YYYY-MM-DD)")
 
         # Sub-scrapers
         self.media_handler = MediaHandler(
@@ -86,6 +108,7 @@ class PostScraper:
         self._seen_post_ids: set[str] = set()
         self._total_scraped = 0
         self._total_skipped = 0
+        self._date_skipped = 0
 
     def _get_doc_id(self) -> str:
         if self.target_type == TargetType.GROUP:
@@ -199,12 +222,53 @@ class PostScraper:
                     continue
                 self._seen_post_ids.add(post_id)
 
+                # Date filter: check if post is within range
+                timestamp = extract_creation_time(node)[0]
+                if timestamp:
+                    # Skip posts NEWER than end_date
+                    if self._end_ts and timestamp > self._end_ts:
+                        self._date_skipped += 1
+                        log.debug(f"  ⏭️ Skipping post {post_id} (newer than endDate)")
+                        continue
+                    # Stop pagination if post is OLDER than start_date
+                    if self._start_ts and timestamp < self._start_ts:
+                        self._date_skipped += 1
+                        log.info(f"  📅 Post {post_id} is older than startDate. Stopping.")
+                        # Signal to break outer loop too
+                        next_cursor = None
+                        break
+
                 if not self._source_name:
                     self._source_name = extract_source_name(node, self.target_type)
                     if self._source_name:
                         log.info(f"📂 Source: {self._source_name}")
 
                 post = await self._extract_post(node, post_id)
+
+                # Generate unique post code
+                post.post_code = f"POST_{self._total_scraped + 1:03d}_{post_id}"
+
+                # AI analysis (optional)
+                if self.ai_analyzer and post.media:
+                    ai_captions = []
+                    for media_item in post.media:
+                        img_url = media_item.url or media_item.thumbnail_url
+                        if img_url:
+                            try:
+                                if media_item.type in ("photo", "gif"):
+                                    caption = await self.ai_analyzer.analyze_image(img_url)
+                                else:
+                                    # For videos/reels/live, analyze thumbnail
+                                    thumb = media_item.thumbnail_url or img_url
+                                    caption = await self.ai_analyzer.analyze_video_thumbnail(thumb)
+                                if caption:
+                                    media_item.ai_caption = caption
+                                    ai_captions.append(caption)
+                            except Exception as e:
+                                log.warning(f"  ⚠️ AI analysis failed for {media_item.media_id}: {e}")
+                    if ai_captions:
+                        post.ai_analysis = " | ".join(ai_captions)
+
                 all_posts.append(post)
                 self._total_scraped += 1
 
