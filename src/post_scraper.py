@@ -466,7 +466,14 @@ class PostScraper:
                         post.shared_post_type = sp_post_type
 
                     # Engagement — always overwrite (the full node has the real numbers)
-                    post.shared_post_reaction_count = sp_reactions.get("total", 0)
+                    post.shared_post_reactions.total = sp_reactions.get("total", 0)
+                    post.shared_post_reactions.like = sp_reactions.get("like", 0)
+                    post.shared_post_reactions.love = sp_reactions.get("love", 0)
+                    post.shared_post_reactions.haha = sp_reactions.get("haha", 0)
+                    post.shared_post_reactions.wow = sp_reactions.get("wow", 0)
+                    post.shared_post_reactions.sad = sp_reactions.get("sad", 0)
+                    post.shared_post_reactions.angry = sp_reactions.get("angry", 0)
+                    post.shared_post_reactions.care = sp_reactions.get("care", 0)
                     post.shared_post_comment_count = sp_comment_count
                     post.shared_post_share_count = sp_share_count
 
@@ -495,7 +502,7 @@ class PostScraper:
 
                     log.info(
                         f"  ✅ Shared post fully scraped: "
-                        f"{post.shared_post_reaction_count} reactions, "
+                        f"{post.shared_post_reactions.total} reactions, "
                         f"{post.shared_post_comment_count} comments, "
                         f"{post.shared_post_share_count} shares, "
                         f"{post.shared_post_media_count} media"
@@ -503,7 +510,7 @@ class PostScraper:
                 else:
                     log.warning(f"  ⚠️ Could not fetch full shared post data from URL")
                     # Keep the stub data we already have from attached_story
-                    post.shared_post_reaction_count = shared_details.get("shared_post_reaction_count", 0)
+                    post.shared_post_reactions.total = shared_details.get("shared_post_reaction_count", 0)
                     post.shared_post_comment_count = shared_details.get("shared_post_comment_count", 0)
                     post.shared_post_share_count = shared_details.get("shared_post_share_count", 0)
                     post.shared_post_media_count = shared_details.get("shared_post_media_count", 0)

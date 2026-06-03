@@ -129,7 +129,7 @@ class PostData:
     shared_post_created_at: str = ""
     shared_post_author_name: str = ""
     shared_post_author_url: str = ""
-    shared_post_reaction_count: int = 0
+    shared_post_reactions: ReactionBreakdown = field(default_factory=ReactionBreakdown)
     shared_post_comment_count: int = 0
     shared_post_share_count: int = 0
     shared_post_media_count: int = 0
@@ -181,6 +181,10 @@ class PostData:
     @property
     def reaction_count(self) -> int:
         return self.reactions.total
+
+    @property
+    def shared_post_reaction_count(self) -> int:
+        return self.shared_post_reactions.total
 
     @property
     def media_urls(self) -> str:
@@ -369,7 +373,14 @@ class PostData:
             "shared_post_created_at": self.shared_post_created_at,
             "shared_post_author_name": self.shared_post_author_name,
             "shared_post_author_url": self.shared_post_author_url,
-            "shared_post_reaction_count": self.shared_post_reaction_count,
+            "shared_post_reaction_count": self.shared_post_reactions.total,
+            "shared_post_reactions_like": self.shared_post_reactions.like,
+            "shared_post_reactions_love": self.shared_post_reactions.love,
+            "shared_post_reactions_haha": self.shared_post_reactions.haha,
+            "shared_post_reactions_wow": self.shared_post_reactions.wow,
+            "shared_post_reactions_sad": self.shared_post_reactions.sad,
+            "shared_post_reactions_angry": self.shared_post_reactions.angry,
+            "shared_post_reactions_care": self.shared_post_reactions.care,
             "shared_post_comment_count": self.shared_post_comment_count,
             "shared_post_share_count": self.shared_post_share_count,
             "shared_post_media_count": self.shared_post_media_count,
@@ -478,7 +489,14 @@ class PostData:
             self.shared_post_created_at,
             self.shared_post_author_name,
             self.shared_post_author_url,
-            self.shared_post_reaction_count,
+            self.shared_post_reactions.total,
+            self.shared_post_reactions.like,
+            self.shared_post_reactions.love,
+            self.shared_post_reactions.haha,
+            self.shared_post_reactions.wow,
+            self.shared_post_reactions.sad,
+            self.shared_post_reactions.angry,
+            self.shared_post_reactions.care,
             self.shared_post_comment_count,
             self.shared_post_share_count,
             self.shared_post_media_count,
@@ -575,7 +593,14 @@ EXCEL_HEADERS = [
     "Shared Post Created At",
     "Shared Post Author",
     "Shared Post Author URL",
-    "Shared Post Reactions",
+    "Shared Post Total Reactions",
+    "Shared Post 👍 Like",
+    "Shared Post ❤️ Love",
+    "Shared Post 😂 Haha",
+    "Shared Post 😮 Wow",
+    "Shared Post 😢 Sad",
+    "Shared Post 😡 Angry",
+    "Shared Post 🤗 Care",
     "Shared Post Comments",
     "Shared Post Shares",
     "Shared Post Media Count",
