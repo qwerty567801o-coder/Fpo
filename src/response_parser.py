@@ -135,13 +135,30 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
     """Extract Story nodes and next cursor from parsed response data."""
     story_nodes = []
     next_cursor = None
+    last_cursor = None
+    
     for block in cleaned_data:
         if not isinstance(block, dict):
             continue
+        
+        # Check for page_info in ANY block (not just ones with "node")
+        if "page_info" in block:
+            page_info = block["page_info"]
+            if isinstance(page_info, dict):
+                if page_info.get("has_next_page") or page_info.get("end_cursor"):
+                    next_cursor = page_info.get("end_cursor")
+        
+        # Track cursor from edge-level blocks (e.g. {node: ..., cursor: "abc"})
+        if "cursor" in block and block["cursor"]:
+            last_cursor = block["cursor"]
+        
+        # Extract story nodes from blocks that have a "node" key
         node = block.get("node")
         if not node or not isinstance(node, dict):
             continue
+            
         node_typename = node.get("__typename")
+        
         if "timeline_list_feed_units" in node:
             timeline = node["timeline_list_feed_units"]
             edges = timeline.get("edges", [])
@@ -160,17 +177,13 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
                 edge_node = edge.get("node", {})
                 if edge_node.get("__typename") == "Story":
                     story_nodes.append(edge_node)
-        if "page_info" in block:
-            page_info = block["page_info"]
+            page_info = node.get("group_feed", {}).get("page_info", {})
             if page_info.get("has_next_page") or page_info.get("end_cursor"):
                 next_cursor = page_info.get("end_cursor")
-        
-        # Fallback: find page_info recursively anywhere in the block
-        if not next_cursor:
-            page_info = _find_nested_value(block, "page_info")
-            if page_info and isinstance(page_info, dict):
-                if page_info.get("has_next_page") or page_info.get("end_cursor"):
-                    next_cursor = page_info.get("end_cursor")
+    
+    # If no cursor found from page_info, use the last edge cursor as fallback
+    if not next_cursor and last_cursor and story_nodes:
+        next_cursor = last_cursor
                     
     return story_nodes, next_cursor
 
