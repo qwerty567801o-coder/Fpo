@@ -216,8 +216,9 @@ class PostScraper:
 
                 post_id = extract_post_id(node)
                 if not post_id:
-                    log.debug("  ⚠️ Skipping node: could not extract post_id")
-                    continue
+                    import uuid
+                    post_id = f"UNKNOWN_{uuid.uuid4().hex[:12]}"
+                    log.debug(f"  ⚠️ Could not extract post_id — generated fallback ID: {post_id}")
 
                 if post_id in self._seen_post_ids:
                     continue
