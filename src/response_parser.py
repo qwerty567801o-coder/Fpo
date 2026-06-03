@@ -195,14 +195,31 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
 def extract_post_text(node: dict) -> str:
     """Extract post text/message from a Story node."""
     try:
+        # Primary: comet_sections.content.story.message.text
         message = (
             node.get("comet_sections", {})
             .get("content", {})
             .get("story", {})
             .get("message", {})
         )
-        if isinstance(message, dict):
-            return message.get("text", "") or ""
+        if isinstance(message, dict) and message.get("text"):
+            return message.get("text", "")
+        
+        # Fallback 1: message directly on node (attached_story flat structure)
+        message = node.get("message")
+        if isinstance(message, dict) and message.get("text"):
+            return message.get("text", "")
+        
+        # Fallback 2: comet_sections.message (some layouts)
+        message = node.get("comet_sections", {}).get("message", {})
+        if isinstance(message, dict) and message.get("story", {}).get("message", {}).get("text"):
+            return message["story"]["message"]["text"]
+        
+        # Fallback 3: recursive search
+        text = _find_nested_value(node, "message")
+        if isinstance(text, dict) and text.get("text"):
+            return text["text"]
+        
         return ""
     except Exception:
         return ""
@@ -268,6 +285,15 @@ def extract_author_info(node: dict) -> dict:
     """Extract author name and profile URL."""
     author = {"name": "", "profile_url": "", "user_id": ""}
     try:
+        # Check top-level actors first (attached_story flat structure)
+        actors = node.get("actors", [])
+        if actors and len(actors) > 0:
+            actor = actors[0]
+            author["name"] = actor.get("name", "")
+            author["profile_url"] = actor.get("url", "")
+            author["user_id"] = actor.get("id", "")
+            return author
+        # comet_sections.content.story.actors
         actors = (
             node.get("comet_sections", {})
             .get("content", {})
@@ -280,6 +306,7 @@ def extract_author_info(node: dict) -> dict:
             author["profile_url"] = actor.get("url", "")
             author["user_id"] = actor.get("id", "")
             return author
+        # comet_sections.context_layout.story.comet_sections.actor_photo
         actors = (
             node.get("comet_sections", {})
             .get("context_layout", {})
@@ -394,6 +421,15 @@ def extract_comment_count(node: dict) -> int:
                 return int(result)
         except Exception:
             continue
+            
+    # Fallback to recursive search
+    try:
+        comments_info = _find_nested_value(node, "comments")
+        if isinstance(comments_info, dict) and comments_info.get("total_count") is not None:
+            return int(comments_info.get("total_count"))
+    except Exception:
+        pass
+        
     return 0
 
 
@@ -419,6 +455,15 @@ def extract_reaction_count(node: dict) -> int:
                 return int(result)
         except Exception:
             continue
+            
+    # Fallback to recursive search
+    try:
+        reaction_info = _find_nested_value(node, "reaction_count")
+        if isinstance(reaction_info, dict) and reaction_info.get("count") is not None:
+            return int(reaction_info.get("count"))
+    except Exception:
+        pass
+        
     return 0
 
 
@@ -443,6 +488,15 @@ def extract_share_count(node: dict) -> int:
                 return int(result)
         except Exception:
             continue
+            
+    # Fallback to recursive search
+    try:
+        share_info = _find_nested_value(node, "share_count")
+        if isinstance(share_info, dict) and share_info.get("count") is not None:
+            return int(share_info.get("count"))
+    except Exception:
+        pass
+        
     return 0
 
 
@@ -468,7 +522,12 @@ def extract_reaction_breakdown(node: dict) -> dict:
             )
         except Exception:
             pass
-    if top_reactions:
+            
+    if not top_reactions:
+        # Fallback to recursive search
+        top_reactions = _find_nested_value(node, "top_reactions")
+        
+    if top_reactions and isinstance(top_reactions, dict):
         edges = top_reactions.get("edges", [])
         for edge in edges:
             reaction_node = edge.get("node", {})
@@ -1158,73 +1217,174 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
         attached_story = node.get("attached_story")
         if attached_story and isinstance(attached_story, dict):
             # Debug: log what keys the attached_story has
-            log.info(f"  🔗 Shared post attached_story keys: {list(attached_story.keys())}")
+            log.info(f"  🔗 attached_story keys: {list(attached_story.keys())}")
             cs = attached_story.get("comet_sections")
-            if cs:
-                log.info(f"  🔗 comet_sections keys: {list(cs.keys()) if isinstance(cs, dict) else type(cs).__name__}")
-                if isinstance(cs, dict):
-                    for k, v in cs.items():
-                        if isinstance(v, dict):
-                            log.info(f"  🔗 comet_sections.{k} keys: {list(v.keys())}")
-            # Extract original poster info
+            if cs and isinstance(cs, dict):
+                log.info(f"  🔗 comet_sections keys: {list(cs.keys())}")
+                for k, v in cs.items():
+                    if isinstance(v, dict):
+                        log.info(f"  🔗 cs.{k} keys: {list(v.keys())[:15]}")
+                        # Go one level deeper for story
+                        story_inner = v.get("story")
+                        if story_inner and isinstance(story_inner, dict):
+                            log.info(f"  🔗 cs.{k}.story keys: {list(story_inner.keys())[:15]}")
+            
+            # ── AUTHOR ──
             shared_from_name = ""
             shared_from_url = ""
+            
+            # Path 1: top-level actors
             actors = attached_story.get("actors", [])
             if actors and len(actors) > 0:
                 shared_from_name = actors[0].get("name", "")
                 shared_from_url = actors[0].get("url", "")
             
-            # If actors not at top level, try comet_sections
+            # Path 2: comet_sections.context_layout.story.comet_sections.actor_photo.story.actors
             if not shared_from_name:
-                content = attached_story.get("comet_sections", {}).get("content", {})
-                story = content.get("story", {})
-                inner_actors = story.get("actors", [])
-                if inner_actors and len(inner_actors) > 0:
-                    shared_from_name = inner_actors[0].get("name", "")
-                    shared_from_url = inner_actors[0].get("url", "")
+                try:
+                    actors = (
+                        attached_story.get("comet_sections", {})
+                        .get("context_layout", {}).get("story", {})
+                        .get("comet_sections", {}).get("actor_photo", {})
+                        .get("story", {}).get("actors", [])
+                    )
+                    if actors and len(actors) > 0:
+                        shared_from_name = actors[0].get("name", "")
+                        shared_from_url = actors[0].get("url", "")
+                except Exception:
+                    pass
             
-            # Extract full details from the attached story
-            # Post ID
-            sp_id = extract_post_id(attached_story)
+            # Path 3: comet_sections.content.story.actors
+            if not shared_from_name:
+                try:
+                    actors = (
+                        attached_story.get("comet_sections", {})
+                        .get("content", {}).get("story", {})
+                        .get("actors", [])
+                    )
+                    if actors and len(actors) > 0:
+                        shared_from_name = actors[0].get("name", "")
+                        shared_from_url = actors[0].get("url", "")
+                except Exception:
+                    pass
             
-            # Permalink
-            sp_url = extract_permalink(attached_story)
+            # Path 4: feedback.owning_profile
+            if not shared_from_name:
+                owning = attached_story.get("feedback", {}).get("owning_profile", {})
+                if owning:
+                    shared_from_name = owning.get("name", "")
+                    shared_from_url = owning.get("url", "")
             
-            # Text
-            sp_text = extract_post_text(attached_story)
+            # ── POST ID ──
+            sp_id = attached_story.get("post_id", "")
+            if not sp_id:
+                sp_id = attached_story.get("id", "")
+            if not sp_id:
+                sp_id = _find_nested_value(attached_story, "post_id") or ""
             
-            # Type
-            sp_type = detect_post_type(attached_story)
-            # If the shared post itself has an attached_story, it's a re-share;
-            # classify by its own content instead
-            if sp_type == "shared_post":
-                sp_type = "status"
-                atts = attached_story.get("attachments") or []
+            # ── PERMALINK ──
+            sp_url = attached_story.get("permalink_url", "")
+            if not sp_url:
+                sp_url = extract_permalink(attached_story)
+            
+            # ── TEXT ──
+            sp_text = ""
+            # Path 1: comet_sections.content.story.message.text
+            try:
+                sp_text = (
+                    attached_story.get("comet_sections", {})
+                    .get("content", {}).get("story", {})
+                    .get("message", {}).get("text", "")
+                )
+            except Exception:
+                pass
+            # Path 2: direct message
+            if not sp_text:
+                msg = attached_story.get("message")
+                if isinstance(msg, dict):
+                    sp_text = msg.get("text", "")
+            # Path 3: comet_sections.message.story.message.text
+            if not sp_text:
+                try:
+                    sp_text = (
+                        attached_story.get("comet_sections", {})
+                        .get("message", {}).get("story", {})
+                        .get("message", {}).get("text", "")
+                    )
+                except Exception:
+                    pass
+            # Path 4: recursive search
+            if not sp_text:
+                msg = _find_nested_value(attached_story, "message")
+                if isinstance(msg, dict):
+                    sp_text = msg.get("text", "")
+            
+            # ── TYPE ──
+            sp_type = ""
+            atts = attached_story.get("attachments") or []
+            if atts:
                 for att in atts:
-                    media = (att.get("styles") or {}).get("attachment", {}).get("media", {})
-                    if media:
+                    styles = att.get("styles") or {}
+                    attachment = styles.get("attachment") or att
+                    media = attachment.get("media")
+                    if media and isinstance(media, dict):
                         sp_type = classify_media_type(media, attached_story)
                         break
+                    # Check typename
+                    att_type = attachment.get("__typename", "")
+                    if "Photo" in att_type:
+                        sp_type = "photo"
+                        break
+                    elif "Video" in att_type:
+                        sp_type = "video"
+                        break
+                    elif "ExternalUrl" in att_type or "Share" in att_type:
+                        sp_type = "link"
+                        break
+            if not sp_type:
+                # Check if it's a video by looking for video fields
+                if attached_story.get("is_live_streaming") is not None:
+                    sp_type = "live_video"
+                elif _find_nested_value(attached_story, "playable_url"):
+                    sp_type = "video"
+                elif sp_text:
+                    sp_type = "status"
+                else:
+                    sp_type = "status"
             
-            # Date/time
-            sp_timestamp, sp_created_at, sp_date, sp_time = extract_creation_time(attached_story)
+            # ── DATE/TIME ──
+            sp_timestamp = attached_story.get("creation_time", 0)
+            if not sp_timestamp:
+                sp_timestamp = _find_nested_value(attached_story, "creation_time") or 0
+            sp_created_at = ""
+            sp_date = ""
+            sp_time = ""
+            if sp_timestamp:
+                try:
+                    dt = datetime.fromtimestamp(sp_timestamp, tz=timezone.utc)
+                    sp_created_at = dt.isoformat()
+                    sp_date = dt.strftime("%Y-%m-%d")
+                    sp_time = dt.strftime("%H:%M:%S")
+                except Exception:
+                    pass
             
-            # Engagement
+            # ── ENGAGEMENT ──
             sp_reactions = extract_reaction_breakdown(attached_story)
             sp_comment_count = extract_comment_count(attached_story)
             sp_share_count = extract_share_count(attached_story)
             
-            # Media — extract URLs and types from attachments
+            # ── MEDIA ──
             sp_media_items = []
-            atts = attached_story.get("attachments") or []
             for att in atts:
                 styles = att.get("styles") or {}
-                attachment = styles.get("attachment") or {}
+                attachment = styles.get("attachment") or att
                 media = attachment.get("media")
                 if media and isinstance(media, dict):
                     media_type = classify_media_type(media, attached_story)
                     if media_type == "photo":
-                        img = media.get("photo_image") or media.get("image") or {}
+                        img = (media.get("photo_image") or media.get("image") 
+                               or media.get("comet_photo_attachment_resolution_renderer", {})
+                               .get("image", {}) or {})
                         if img.get("uri"):
                             sp_media_items.append({
                                 "type": "photo",
@@ -1233,8 +1393,10 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
                                 "height": img.get("height"),
                             })
                     elif media_type in ("video", "reel", "live_video", "gif"):
-                        vid_url = media.get("playable_url_quality_hd") or media.get("playable_url") or ""
-                        thumb = media.get("preferred_thumbnail", {}).get("image", {}).get("uri", "")
+                        vid_url = (media.get("playable_url_quality_hd") 
+                                   or media.get("playable_url") or "")
+                        thumb = (media.get("preferred_thumbnail", {})
+                                 .get("image", {}).get("uri", ""))
                         sp_media_items.append({
                             "type": media_type,
                             "url": vid_url,
@@ -1249,14 +1411,15 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
                         continue
                     m_type = classify_media_type(media_node, attached_story)
                     if m_type == "photo":
-                        img = media_node.get("image") or media_node.get("photo_image") or {}
+                        img = (media_node.get("image") or media_node.get("photo_image") or {})
                         if img.get("uri"):
                             sp_media_items.append({
                                 "type": "photo",
                                 "url": img.get("uri", ""),
                             })
                     elif m_type in ("video", "reel", "live_video", "gif"):
-                        vid_url = media_node.get("playable_url_quality_hd") or media_node.get("playable_url") or ""
+                        vid_url = (media_node.get("playable_url_quality_hd") 
+                                   or media_node.get("playable_url") or "")
                         sp_media_items.append({
                             "type": m_type,
                             "url": vid_url,
@@ -1264,18 +1427,18 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
             
             sp_media_urls = ", ".join(m.get("url", "") for m in sp_media_items if m.get("url"))
             
-            # Links
+            # ── LINKS ──
             sp_link_title = ""
             sp_link_domain = ""
             _, sp_link_title, _, sp_link_domain = extract_shared_urls(attached_story)
             
-            # Poll
+            # ── POLL ──
             sp_poll_question, sp_poll_options = extract_poll_data(attached_story)
             
             shared_details = {
-                "shared_post_id": sp_id or "",
+                "shared_post_id": str(sp_id) if sp_id else "",
                 "shared_post_url": sp_url or "",
-                "shared_post_type": sp_type or "",
+                "shared_post_type": sp_type or "status",
                 "shared_post_text": sp_text or "",
                 "shared_post_date": sp_date or "",
                 "shared_post_time": sp_time or "",
@@ -1293,6 +1456,9 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
                 "shared_post_poll_question": sp_poll_question or "",
                 "shared_post_poll_options": " | ".join(sp_poll_options) if sp_poll_options else "",
             }
+            
+            log.info(f"  🔗 Shared post extracted: author='{shared_from_name}', "
+                     f"type='{sp_type}', text_len={len(sp_text)}, media={len(sp_media_items)}")
             
             return True, shared_from_name, shared_from_url, shared_details
     except Exception as e:
