@@ -147,7 +147,6 @@ class PostScraper:
                 "renderLocation": "timeline",
                 "scale": 2,
                 "useDefaultActor": False,
-                "postedBy": {"group": "OWNER"},
             }
             # Pass beforeTime to Facebook's API so it returns posts
             # before our end date (server-side filtering, like the extension does)
