@@ -210,6 +210,26 @@ class PostData:
         return sum(1 for m in self.media if m.type == "gif")
 
     @property
+    def album_count(self) -> int:
+        """1 if this post is an album, else 0."""
+        return 1 if self.post_type == "album" else 0
+
+    @property
+    def poll_count(self) -> int:
+        """1 if this post has a poll, else 0."""
+        return 1 if self.poll_question else 0
+
+    @property
+    def link_count(self) -> int:
+        """1 if this post has an external link attachment, else 0."""
+        return 1 if self.post_type == "link" or self.link_domain else 0
+
+    @property
+    def has_shared_post(self) -> str:
+        """'Yes' if this post is a shared post, 'No' otherwise."""
+        return "Yes" if self.is_shared_post else "No"
+
+    @property
     def tagged_people_str(self) -> str:
         return ", ".join(self.tagged_people) if self.tagged_people else ""
 
@@ -265,6 +285,7 @@ class PostData:
             # ── 1. SOURCE INFO ──
             "source_type": self.source_type_label,
             "source_name": self.source_name,
+            "has_shared_post": self.has_shared_post,
 
             # ── 2. POST IDENTITY ──
             "post_code": self.post_code,
@@ -300,13 +321,16 @@ class PostData:
             "comment_count": self.comment_count,
             "share_count": self.share_count,
 
-            # ── 7. MEDIA ──
+            # ── 7. MEDIA & CONTENT COUNTS ──
             "media_count": self.media_count,
             "photo_count": self.photo_count,
             "video_count": self.video_count,
             "reel_count": self.reel_count,
             "live_video_count": self.live_video_count,
             "gif_count": self.gif_count,
+            "album_count": self.album_count,
+            "poll_count": self.poll_count,
+            "link_count": self.link_count,
             "media_urls": self.media_urls,
             "media": [m.to_dict() for m in self.media],
 
@@ -325,8 +349,7 @@ class PostData:
             "link_description": self.link_description,
             "link_domain": self.link_domain,
 
-            # ── 11. SHARED POST ──
-            "is_shared_post": self.is_shared_post,
+            # ── 11. SHARED POST DETAILS ──
             "shared_from_name": self.shared_from_name,
             "shared_from_url": self.shared_from_url,
             "shared_post_id": self.shared_post_id,
@@ -378,6 +401,7 @@ class PostData:
         """
         return [
             # ── SOURCE INFO ──
+            self.has_shared_post,
             self.source_type_label,
             self.source_name,
             # ── POST IDENTITY ──
@@ -408,13 +432,16 @@ class PostData:
             self.reactions.care,
             self.comment_count,
             self.share_count,
-            # ── MEDIA ──
+            # ── MEDIA & CONTENT COUNTS ──
             self.media_count,
             self.photo_count,
             self.video_count,
             self.reel_count,
             self.live_video_count,
             self.gif_count,
+            self.album_count,
+            self.poll_count,
+            self.link_count,
             self.media_urls,
             # ── AI ANALYSIS ──
             self.ai_analysis,
@@ -429,7 +456,6 @@ class PostData:
             self.link_description,
             self.link_domain,
             # ── SHARED POST ──
-            self.is_shared_post,
             self.shared_from_name,
             self.shared_from_url,
             self.shared_post_id,
@@ -469,6 +495,7 @@ class PostData:
 # Excel header row matching to_excel_row() order — grouped logically
 EXCEL_HEADERS = [
     # ── SOURCE INFO ──
+    "Has Shared Post",       # Yes / No
     "Source Type",           # Page / Group / Profile
     "Source Name",           # ABS-CBN News, etc.
     # ── POST IDENTITY ──
@@ -499,13 +526,16 @@ EXCEL_HEADERS = [
     "🤗 Care",
     "Comment Count",
     "Share Count",
-    # ── MEDIA ──
+    # ── MEDIA & CONTENT COUNTS ──
     "Media Count",
     "Photo Count",
     "Video Count",
     "Reel Count",
     "Live Video Count",
     "GIF Count",
+    "Album Count",
+    "Poll Count",
+    "Link Count",
     "Media URLs",
     # ── AI ANALYSIS ──
     "AI Analysis",           # AI-generated description of media
@@ -520,7 +550,6 @@ EXCEL_HEADERS = [
     "Link Description",
     "Link Domain",
     # ── SHARED POST ──
-    "Is Shared Post",
     "Shared From Name",
     "Shared From URL",
     "Shared Post ID",
