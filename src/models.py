@@ -134,6 +134,10 @@ class PostData:
 
     # GDrive
     gdrive_folder_link: str = ""  # Link to the post's folder in Google Drive
+    gdrive_screenshot_names: str = ""  # Comma-separated filenames saved to GDrive (POST_001_xxx_img1.jpg, ...)
+    gdrive_path: str = ""  # Full GDrive folder path: [Page] ABS-CBN News/POST_001_xxx/
+    gdrive_account: str = ""  # Gmail/service account email used for this upload
+    gdrive_upload_time: str = ""  # ISO datetime when upload completed
 
     # Metadata
     source_type: str = ""
@@ -315,6 +319,10 @@ class PostData:
 
             # ── 13. GDRIVE ──
             "gdrive_folder_link": self.gdrive_folder_link,
+            "gdrive_screenshot_names": self.gdrive_screenshot_names,
+            "gdrive_path": self.gdrive_path,
+            "gdrive_account": self.gdrive_account,
+            "gdrive_upload_time": self.gdrive_upload_time,
 
             # ── 14. COMMENTS ──
             "comments": [c.to_dict() for c in self.comments] if self.comments else [],
@@ -393,6 +401,10 @@ class PostData:
             self.life_event_type,
             # ── GDRIVE ──
             self.gdrive_folder_link,
+            self.gdrive_screenshot_names,
+            self.gdrive_path,
+            self.gdrive_account,
+            self.gdrive_upload_time,
         ]
 
 
@@ -462,5 +474,9 @@ EXCEL_HEADERS = [
     "Life Event Type",
     # ── GDRIVE ──
     "GDrive Folder Link",
+    "GDrive Screenshot Names",   # POST_001_xxx_img1.jpg, POST_001_xxx_img2.jpg
+    "GDrive Folder Path",        # [Page] ABS-CBN News/POST_001_xxx/
+    "GDrive Account Used",       # service-account@project.iam.gserviceaccount.com
+    "GDrive Upload Time",        # 2026-06-03T08:10:00Z
 ]
 

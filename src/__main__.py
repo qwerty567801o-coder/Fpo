@@ -232,7 +232,8 @@ async def main() -> None:
                         gdrive_uploader._source_name_updated = True
 
                     media_urls = []
-                    for m in post.media:
+                    screenshot_names = []
+                    for idx, m in enumerate(post.media, start=1):
                         url = m.url or m.thumbnail_url
                         if not url:
                             continue
@@ -241,8 +242,11 @@ async def main() -> None:
                             # Still upload the thumbnail if available
                             if m.thumbnail_url:
                                 media_urls.append(m.thumbnail_url)
+                                screenshot_names.append(f"{post.post_code}_thumb{idx}")
                             continue
                         media_urls.append(url)
+                        ext = "jpg" if m.type in ("photo", "gif") else "mp4"
+                        screenshot_names.append(f"{post.post_code}_img{idx}.{ext}")
 
                     if media_urls:
                         folder_link = await gdrive_uploader.upload_post_media(
@@ -251,6 +255,13 @@ async def main() -> None:
                         )
                         if folder_link:
                             post.gdrive_folder_link = folder_link
+                            post.gdrive_screenshot_names = ", ".join(screenshot_names)
+                            # Build the full path: [Page] Source Name/POST_001_xxx/
+                            root_name = gdrive_uploader._source_name or entity_id
+                            type_label = {"page": "Page", "group": "Group", "profile": "Profile"}.get(target_type, target_type)
+                            post.gdrive_path = f"[{type_label}] {root_name}/{post.post_code}/"
+                            post.gdrive_account = gdrive_uploader.current_email
+                            post.gdrive_upload_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 except Exception as e:
                     log.warning(f"⚠️ GDrive upload failed for {post.post_code}: {e}")
 
