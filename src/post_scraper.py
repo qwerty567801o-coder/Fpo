@@ -210,6 +210,7 @@ class PostScraper:
 
             story_nodes, next_cursor = extract_story_nodes(data)
             log.info(f"  Found {len(story_nodes)} posts on page {page_num}")
+            log.info(f"  Next cursor: {'yes' if next_cursor else 'no'}")
 
             if not story_nodes:
                 log.info("  No story nodes found. Stopping.")

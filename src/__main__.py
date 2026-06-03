@@ -305,8 +305,10 @@ async def main() -> None:
 
             excel_bytes = excel_exporter.save_to_bytes()
             source_name = scraper.get_source_name() or entity_id
+            # Apify KVS keys only allow: a-zA-Z0-9!-_.'()
+            safe_name = source_name.replace(" ", "_")
             safe_name = "".join(
-                c for c in source_name if c.isalnum() or c in (" ", "-", "_")
+                c for c in safe_name if c.isalnum() or c in ("-", "_", ".", "'", "(", ")", "!")
             ).strip() or "facebook_posts"
 
             timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
