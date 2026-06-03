@@ -116,18 +116,20 @@
       "default": false
     },
     "startDate": {
-      "title": "Start Date",
+      "title": "Start Date (YYYY-MM-DD)",
       "type": "string",
-      "description": "Only scrape posts from this date onward (inclusive). Format: YYYY-MM-DD. Leave empty for no start limit.\n\nExample: 2026-05-01",
+      "description": "Only scrape posts FROM this date onward (inclusive). Must be BEFORE or equal to End Date.\n\nFormat: YYYY-MM-DD (year-month-day)\nExample: 2026-05-01 means 'start from May 1, 2026'\n\nLeave empty for no start limit.",
       "editor": "textfield",
+      "prefill": "2026-06-01",
       "sectionCaption": "Date Filter",
-      "sectionDescription": "Filter posts by date range. Posts outside this range will be skipped."
+      "sectionDescription": "Filter posts by date range. Start Date must be BEFORE End Date. Posts outside this range will be skipped."
     },
     "endDate": {
-      "title": "End Date",
+      "title": "End Date (YYYY-MM-DD)",
       "type": "string",
-      "description": "Only scrape posts up to this date (inclusive). Format: YYYY-MM-DD. Leave empty for no end limit.\n\nExample: 2026-05-31",
-      "editor": "textfield"
+      "description": "Only scrape posts UP TO this date (inclusive). Must be AFTER or equal to Start Date.\n\nFormat: YYYY-MM-DD (year-month-day)\nExample: 2026-06-03 means 'stop at June 3, 2026'\n\nLeave empty for no end limit.",
+      "editor": "textfield",
+      "prefill": "2026-06-03"
     },
     "enableAIAnalysis": {
       "title": "Enable AI Image Analysis",

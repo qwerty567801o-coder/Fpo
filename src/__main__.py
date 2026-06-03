@@ -59,6 +59,13 @@ async def main() -> None:
         start_date = actor_input.get("startDate", "").strip()
         end_date = actor_input.get("endDate", "").strip()
 
+        # Auto-fix swapped dates
+        if start_date and end_date and start_date > end_date:
+            log.warning(
+                f"⚠️ startDate ({start_date}) is AFTER endDate ({end_date}) — swapping them automatically!"
+            )
+            start_date, end_date = end_date, start_date
+
         # AI Analysis
         enable_ai = actor_input.get("enableAIAnalysis", False)
         ai_provider = actor_input.get("aiProvider", "gemini")
