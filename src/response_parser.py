@@ -1157,6 +1157,15 @@ def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
     try:
         attached_story = node.get("attached_story")
         if attached_story and isinstance(attached_story, dict):
+            # Debug: log what keys the attached_story has
+            log.info(f"  🔗 Shared post attached_story keys: {list(attached_story.keys())}")
+            cs = attached_story.get("comet_sections")
+            if cs:
+                log.info(f"  🔗 comet_sections keys: {list(cs.keys()) if isinstance(cs, dict) else type(cs).__name__}")
+                if isinstance(cs, dict):
+                    for k, v in cs.items():
+                        if isinstance(v, dict):
+                            log.info(f"  🔗 comet_sections.{k} keys: {list(v.keys())}")
             # Extract original poster info
             shared_from_name = ""
             shared_from_url = ""
