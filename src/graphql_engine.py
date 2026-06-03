@@ -282,23 +282,23 @@ class GraphQLEngine:
             return None
 
     async def fetch_single_post(self, post_url: str) -> Optional[dict]:
-        """Fetch a single Facebook post by its permalink URL.
+        """Fetch a single Facebook post's full data via GraphQL API.
         
-        Opens the post URL (like visiting it in a browser), parses the
-        embedded JSON data from the HTML, and returns the full Story node
-        with all engagement, text, and media data.
-        
-        This is used for shared posts — the timeline feed only includes a
-        stub for attached_story, so we visit the shared post URL directly
-        to get the full data.
+        Three-step process:
+        1. GET the post URL HTML to extract the base64 storyID
+        2. Fetch the current doc_id for CometSinglePostDialogContentQuery 
+           from a remote config server (same approach as browser extensions)
+        3. POST a GraphQL request with storyID + doc_id to get the full Story node
         
         Args:
             post_url: Full Facebook post permalink URL
             
         Returns:
-            A Story node dict with full data, or None if extraction failed
+            A Story node dict with full data (comet_sections, feedback, etc.),
+            or None if extraction failed.
         """
         import re
+        import base64 as base64_mod
         
         if not post_url:
             return None
@@ -306,158 +306,248 @@ class GraphQLEngine:
         log.info(f"  🔗 Fetching shared post: {post_url[:80]}...")
         
         try:
+            # ── Step 1: GET the post URL to extract storyID ──
             headers = get_base_headers(user_agent=self._user_agent)
             self._total_requests += 1
             response = await self._client.get(post_url, headers=headers)
             
             if response.status_code != 200:
-                log.warning(f"  ⚠️ Failed to fetch shared post: HTTP {response.status_code}")
+                log.warning(f"  ⚠️ Failed to fetch post page: HTTP {response.status_code}")
                 return None
             
-            text = response.text
+            page_text = response.text
             self.proxy_manager.on_success()
+            log.info(f"  📄 Got {len(page_text)} bytes of HTML")
             
-            # Facebook embeds full post data in the HTML as JSON inside script tags.
-            # We look for Story nodes in the embedded data.
-            story_node = None
+            # Extract storyID from the HTML
+            # Facebook embeds it as: "storyID":"<base64_encoded_id>"
+            story_id = None
+            story_id_match = re.search(r'"storyID"\s*:\s*"([^"]+)"', page_text)
+            if story_id_match:
+                story_id = story_id_match.group(1)
+                log.info(f"  🔑 Found storyID: {story_id[:50]}...")
+            else:
+                log.warning(f"  ⚠️ No storyID found in post HTML")
+                return None
             
-            # Strategy 1: Find JSON blocks with "result" containing Story data
-            # Facebook uses patterns like: {"require":[["...",{"__bbox":{"result":{"data":{"node":{...}}}}}]]}
-            # We search for story-like JSON objects
+            # ── Step 2: Get the doc_id for CometSinglePostDialogContentQuery ──
+            doc_id = await self._get_single_post_doc_id()
+            if not doc_id:
+                log.warning(f"  ⚠️ Could not get doc_id for single post query")
+                return None
             
-            # Extract all JSON objects from the HTML
-            json_candidates = []
+            # ── Step 3: Make GraphQL request ──
+            variables = {
+                "feedbackSource": 2,
+                "feedLocation": "PERMALINK",
+                "focusCommentID": None,
+                "privacySelectorRenderLocation": "COMET_STREAM",
+                "renderLocation": "permalink",
+                "storyID": story_id,
+                "useDefaultActor": False,
+                "scale": 1,
+                # Required Relay internal provider variables
+                "__relay_internal__pv__GHLShouldChangeAdIdFieldNamerelayprovider": False,
+                "__relay_internal__pv__GHLShouldChangeSponsoredDataFieldNamerelayprovider": False,
+                "__relay_internal__pv__IsWorkUserrelayprovider": False,
+                "__relay_internal__pv__FBReels_deprecate_short_form_video_context_gkrelayprovider": False,
+                "__relay_internal__pv__FeedDeepDiveTopicPillThreadViewEnabledrelayprovider": False,
+                "__relay_internal__pv__CometImmersivePhotoCanUserDisable3DMotionrelayprovider": False,
+                "__relay_internal__pv__WorkCometIsEmployeeGKProviderrelayprovider": False,
+                "__relay_internal__pv__IsMergQAPollsrelayprovider": False,
+                "__relay_internal__pv__FBReelsMediaFooter_comet_enable_reels_ads_gkrelayprovider": False,
+                "__relay_internal__pv__CometUFIReactionsEnableShortNamerelayprovider": False,
+                "__relay_internal__pv__CometUFIShareActionMigrationrelayprovider": False,
+                "__relay_internal__pv__CometUFI_dedicated_comment_routable_dialog_gkrelayprovider": False,
+                "__relay_internal__pv__StoriesArmadilloReplyEnabledrelayprovider": False,
+                "__relay_internal__pv__FBReelsIFUTileContent_reelsIFUPlayOnHoverrelayprovider": False,
+            }
             
-            # Look for large JSON blocks in script tags
-            script_pattern = re.compile(r'<script[^>]*>\s*(.*?)\s*</script>', re.DOTALL)
-            for script_match in script_pattern.finditer(text):
-                script_content = script_match.group(1).strip()
-                if not script_content or len(script_content) < 100:
-                    continue
-                # Skip scripts that are clearly JS code, not JSON data
-                if script_content.startswith('(function') or script_content.startswith('var '):
-                    continue
-                    
-                # Try to find JSON objects containing story data
-                # Facebook often wraps data like: {"require":[["RelayPrefetchedStreamCache",...,{"__bbox":{"result":{"data":...}}}]]}
-                try:
-                    obj = json.loads(script_content)
-                    json_candidates.append(obj)
-                except json.JSONDecodeError:
-                    pass
-            
-            # Also look for data embedded in define() calls with __bbox
-            bbox_pattern = re.compile(r'"__bbox":\s*(\{.*?"result".*?\})\s*\}', re.DOTALL)
-            
-            # More targeted: look for Story nodes in the response
-            # Facebook embeds these as {"__typename":"Story","id":"...","comet_sections":...}
-            story_pattern = re.compile(
-                r'\{"__typename":"Story"[^}]*"post_id":"(\d+)".*?"comet_sections":\{',
-                re.DOTALL
+            log.info(f"  🔗 Making CometSinglePostDialogContentQuery (doc_id={doc_id})...")
+            data_blocks = await self.request(
+                doc_id=doc_id,
+                variables=variables,
+                friendly_name="CometSinglePostDialogContentQuery",
             )
             
-            # Try a simpler approach: find all JSON objects that contain story data
-            # by looking for the key patterns we need
-            def _extract_story_from_obj(obj, depth=0):
-                """Recursively search a parsed JSON object for a Story node."""
-                if depth > 15 or not isinstance(obj, (dict, list)):
-                    return None
-                    
-                if isinstance(obj, dict):
-                    # Check if this is a Story node with the data we need
-                    if (obj.get("__typename") == "Story" 
-                        and obj.get("comet_sections") 
-                        and isinstance(obj.get("comet_sections"), dict)):
-                        # Verify it has substantive data (feedback section = engagement)
-                        cs = obj["comet_sections"]
-                        if cs.get("feedback") or cs.get("content"):
-                            return obj
-                    
-                    # Recurse into values
-                    for key, val in obj.items():
-                        result = _extract_story_from_obj(val, depth + 1)
-                        if result:
-                            return result
-                            
-                elif isinstance(obj, list):
-                    for item in obj:
-                        result = _extract_story_from_obj(item, depth + 1)
-                        if result:
-                            return result
-                return None
-            
-            # Search through parsed JSON candidates
-            for candidate in json_candidates:
-                story_node = _extract_story_from_obj(candidate)
-                if story_node:
-                    log.info(f"  ✅ Found full Story node from script tag JSON")
-                    break
-            
-            # If not found in clean JSON, try parsing fragmented JSON from the HTML
-            if not story_node:
-                # Look for the for(;;); prefixed JSON responses (SSR data)
-                for_pattern = re.compile(r'for\s*\(;;\)\s*;\s*(\{.+)', re.DOTALL)
-                for match in for_pattern.finditer(text):
-                    try:
-                        # Try to parse just enough
-                        raw = match.group(1)
-                        # Find matching closing brace
-                        depth_count = 0
-                        for i, ch in enumerate(raw):
-                            if ch == '{':
-                                depth_count += 1
-                            elif ch == '}':
-                                depth_count -= 1
-                                if depth_count == 0:
-                                    block = raw[:i+1]
-                                    obj = json.loads(block)
-                                    story_node = _extract_story_from_obj(obj)
-                                    if story_node:
-                                        log.info(f"  ✅ Found full Story node from for(;;) block")
-                                        break
-                                    break
-                    except (json.JSONDecodeError, Exception):
-                        continue
+            if data_blocks:
+                # Search for the Story node in the response
+                for block in data_blocks:
+                    story_node = self._find_story_node(block)
                     if story_node:
-                        break
-            
-            # Fallback: parse embedded data from HTML data attributes and inline scripts
-            if not story_node:
-                # Try to find story data in require() calls
-                require_pattern = re.compile(
-                    r'"\{.*?\\?"__typename\\?":\\?"Story\\?".*?\}"',
-                    re.DOTALL
-                )
-                # Look for raw JSON-like blocks with Story data
-                raw_story_pattern = re.compile(
-                    r'"data"\s*:\s*\{\s*"node"\s*:\s*(\{[^<]+?"__typename"\s*:\s*"Story"[^<]+?\})\s*\}',
-                    re.DOTALL
-                )
-                for match in raw_story_pattern.finditer(text):
-                    try:
-                        candidate_text = match.group(1)
-                        # This might be truncated, try parsing
-                        obj = json.loads(candidate_text)
-                        if obj.get("__typename") == "Story" and obj.get("comet_sections"):
-                            story_node = obj
-                            log.info(f"  ✅ Found full Story node from raw HTML pattern")
-                            break
-                    except json.JSONDecodeError:
-                        continue
-            
-            if story_node:
-                log.info(f"  ✅ Shared post fetched successfully — "
-                         f"keys: {list(story_node.keys())[:10]}")
-                return story_node
+                        log.info(f"  ✅ Got full Story node via SinglePost query!")
+                        return story_node
+                
+                log.warning(f"  ⚠️ GraphQL returned {len(data_blocks)} blocks but no Story node")
+                # Log what we got for debugging
+                for i, block in enumerate(data_blocks[:3]):
+                    keys = list(block.keys()) if isinstance(block, dict) else f"type={type(block)}"
+                    log.debug(f"    Block {i} keys: {keys}")
             else:
-                log.warning(f"  ⚠️ Could not extract Story node from shared post HTML "
-                           f"({len(text)} bytes)")
-                return None
+                log.warning(f"  ⚠️ GraphQL returned empty response")
+            
+            return None
                 
         except Exception as e:
             self._failed_requests += 1
             log.warning(f"  ⚠️ Error fetching shared post: {e}")
+            import traceback
+            log.debug(traceback.format_exc())
             return None
+    
+    async def _get_single_post_doc_id(self) -> Optional[str]:
+        """Fetch the current doc_id for CometSinglePostDialogContentQuery.
+        
+        Uses a remote config server that tracks Facebook's changing doc_ids
+        (same approach used by browser extensions like ESUIT).
+        Falls back to a hardcoded doc_id if the server is unreachable.
+        """
+        import base64 as base64_mod
+        
+        # Cache the doc_id for this session
+        if hasattr(self, '_single_post_doc_id_cache') and self._single_post_doc_id_cache:
+            return self._single_post_doc_id_cache
+        
+        QUERY_NAME = "CometSinglePostDialogContentQuery"
+        SERVERS = [
+            "https://graphql-info.esuit.dev",
+            "https://esuit-dev-site-graphql-args.web.app",
+        ]
+        
+        for server in SERVERS:
+            try:
+                resp = await self._client.get(
+                    f"{server}/{QUERY_NAME}",
+                    headers={"Content-Type": "text/plain"},
+                    timeout=5.0,
+                )
+                if resp.status_code == 200:
+                    decrypted = self._decrypt_esuit_config(resp.text)
+                    config = json.loads(decrypted)
+                    doc_id = config.get("docId")
+                    if doc_id:
+                        log.info(f"  🔑 Got doc_id from {server}: {doc_id}")
+                        self._single_post_doc_id_cache = str(doc_id)
+                        return self._single_post_doc_id_cache
+            except Exception as e:
+                log.debug(f"  Failed to fetch doc_id from {server}: {e}")
+                continue
+        
+        # Fallback: hardcoded doc_id (may become stale)
+        FALLBACK_DOC_ID = "26984230991269129"
+        log.warning(f"  ⚠️ Using fallback doc_id: {FALLBACK_DOC_ID}")
+        self._single_post_doc_id_cache = FALLBACK_DOC_ID
+        return FALLBACK_DOC_ID
+    
+    @staticmethod
+    def _decrypt_esuit_config(encrypted_b64: str, key: str = "string") -> str:
+        """Decrypt XOR-encrypted config from the ESUIT server.
+        
+        Replicates the extension's ce() function:
+        1. Base64 decode to get hex string
+        2. Parse hex pairs to bytes
+        3. XOR with repeated key bytes
+        4. Decode result as UTF-8
+        """
+        import base64 as base64_mod
+        
+        # Step 1: base64 decode → hex string
+        hex_string = base64_mod.b64decode(encrypted_b64).decode('ascii')
+        
+        # Step 2: hex pairs → byte array
+        encrypted_bytes = [int(hex_string[i:i+2], 16) for i in range(0, len(hex_string), 2)]
+        
+        # Step 3: XOR with repeated key
+        key_bytes = key.encode('utf-8')
+        decrypted = [encrypted_bytes[i] ^ key_bytes[i % len(key_bytes)] for i in range(len(encrypted_bytes))]
+        
+        # Step 4: bytes → string
+        return bytes(decrypted).decode('utf-8')
+    
+    def _find_story_node(self, obj: Any, depth: int = 0) -> Optional[dict]:
+        """Recursively search a parsed JSON object for a Story node."""
+        if depth > 15 or not isinstance(obj, (dict, list)):
+            return None
+            
+        if isinstance(obj, dict):
+            if (obj.get("__typename") == "Story" 
+                and obj.get("comet_sections") 
+                and isinstance(obj.get("comet_sections"), dict)):
+                cs = obj["comet_sections"]
+                if cs.get("feedback") or cs.get("content"):
+                    return obj
+            
+            for val in obj.values():
+                result = self._find_story_node(val, depth + 1)
+                if result:
+                    return result
+                    
+        elif isinstance(obj, list):
+            for item in obj:
+                result = self._find_story_node(item, depth + 1)
+                if result:
+                    return result
+        return None
+    
+    def _extract_story_from_html(self, html_text: str) -> Optional[dict]:
+        """Try to extract a Story node from Facebook HTML page.
+        
+        On authenticated sessions, Facebook may embed post data in script tags.
+        """
+        import re
+        
+        # Strategy 1: Parse script tags as JSON and search for Story nodes
+        script_pattern = re.compile(r'<script[^>]*>\s*(.*?)\s*</script>', re.DOTALL)
+        for script_match in script_pattern.finditer(html_text):
+            script_content = script_match.group(1).strip()
+            if not script_content or len(script_content) < 200:
+                continue
+            if '"__typename":"Story"' not in script_content:
+                continue
+            try:
+                obj = json.loads(script_content)
+                story = self._find_story_node(obj)
+                if story:
+                    return story
+            except json.JSONDecodeError:
+                pass
+        
+        # Strategy 2: Find Story nodes by brace-counting around "__typename":"Story"
+        story_positions = [m.start() for m in re.finditer(r'"__typename"\s*:\s*"Story"', html_text)]
+        for pos in story_positions[:3]:
+            # Walk backwards to find opening {
+            brace_depth = 0
+            obj_start = -1
+            for ci in range(pos, max(pos - 50000, -1), -1):
+                if html_text[ci] == '}':
+                    brace_depth += 1
+                elif html_text[ci] == '{':
+                    if brace_depth == 0:
+                        obj_start = ci
+                        break
+                    brace_depth -= 1
+            
+            if obj_start < 0:
+                continue
+                
+            # Walk forward to find matching }
+            brace_depth = 0
+            for ci in range(obj_start, min(obj_start + 500000, len(html_text))):
+                if html_text[ci] == '{':
+                    brace_depth += 1
+                elif html_text[ci] == '}':
+                    brace_depth -= 1
+                    if brace_depth == 0:
+                        try:
+                            obj = json.loads(html_text[obj_start:ci + 1])
+                            if (obj.get("__typename") == "Story" 
+                                and obj.get("comet_sections")):
+                                return obj
+                        except json.JSONDecodeError:
+                            pass
+                        break
+        
+        return None
 
     async def auto_fetch_fb_dtsg(self) -> Optional[str]:
         """Auto-fetch the fb_dtsg CSRF token from Facebook.
