@@ -107,7 +107,9 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
     for block in cleaned_data:
         if not isinstance(block, dict):
             continue
-        node = block.get("node", {})
+        node = block.get("node")
+        if not node or not isinstance(node, dict):
+            continue
         node_typename = node.get("__typename")
         if "timeline_list_feed_units" in node:
             timeline = node["timeline_list_feed_units"]

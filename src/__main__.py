@@ -96,6 +96,18 @@ async def main() -> None:
         log.info(f"🎯 Target: {target_type} — {cleaned_url}")
         log.info(f"   Entity ID/username: {entity_id}")
 
+        if not entity_id:
+            log.error("❌ Could not extract page/group/profile name from the URL")
+            await Actor.fail(
+                status_message=(
+                    f"Invalid targetUrl: '{target_url}' — could not extract a page, group, or profile name. "
+                    "Please use a full URL like: https://www.facebook.com/pagename or "
+                    "https://www.facebook.com/groups/123456 or "
+                    "https://www.facebook.com/profile.php?id=123456"
+                )
+            )
+            return
+
         # =================================================================
         # 2. Initialize Components
         # =================================================================
