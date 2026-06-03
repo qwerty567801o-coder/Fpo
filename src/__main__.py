@@ -41,6 +41,8 @@ async def scrape_single_target(
     fb_dtsg: str,
     actor_input: dict,
     grand_total_posts: list,
+    excel_exporter=None,
+    gdrive_uploader=None,
 ) -> None:
     """Scrape a single Facebook URL (page/group/profile).
     
@@ -62,8 +64,6 @@ async def scrape_single_target(
     ai_provider = actor_input.get("aiProvider", "gemini")
     ai_api_key = actor_input.get("aiApiKey", "").strip()
     ai_api_url = actor_input.get("aiApiUrl", "").strip()
-    gdrive_enabled = actor_input.get("gdriveEnabled", False)
-    gdrive_creds_str = actor_input.get("gdriveCredentials", "").strip()
     gdrive_upload_videos = actor_input.get("gdriveUploadVideos", False)
     proxy_url = actor_input.get("proxyUrl", "").strip() or None
 
@@ -112,8 +112,6 @@ async def scrape_single_target(
         max_delay=max_cooldown,
     )
 
-    excel_exporter = ExcelExporter(photo_mode=excel_photo_mode) if excel_export else None
-
     # Initialize AI analyzer (optional)
     ai_analyzer = None
     if enable_ai and ai_api_key:
@@ -130,25 +128,10 @@ async def scrape_single_target(
     elif enable_ai and not ai_api_key:
         log.warning("⚠️ AI analysis enabled but no API key provided. Skipping.")
 
-    # Initialize GDrive uploader (optional)
-    gdrive_uploader = None
-    if gdrive_enabled and gdrive_creds_str:
-        try:
-            from .gdrive_uploader import GDriveUploader
-            gdrive_creds_list = json.loads(gdrive_creds_str)
-            if isinstance(gdrive_creds_list, dict):
-                gdrive_creds_list = [gdrive_creds_list]  # Wrap single account
-            gdrive_uploader = GDriveUploader(
-                credentials_list=gdrive_creds_list,
-                source_name=entity_id,  # Will be updated with real name later
-                source_type=target_type,
-            )
-            await gdrive_uploader.initialize()
-            log.info(f"☁️ Google Drive upload enabled ({len(gdrive_creds_list)} account(s))")
-        except json.JSONDecodeError:
-            log.warning("⚠️ Invalid gdriveCredentials JSON. Skipping Drive upload.")
-        except Exception as e:
-            log.warning(f"⚠️ Could not initialize GDrive uploader: {e}")
+    # Update GDrive source name for this URL
+    if gdrive_uploader:
+        gdrive_uploader._source_name = entity_id
+        gdrive_uploader._source_name_updated = False
 
     # =================================================================
     # Scrape Posts for this URL
@@ -246,49 +229,6 @@ async def scrape_single_target(
         max_posts=max_posts,
         on_post_scraped=on_post_scraped,
     )
-
-    # =================================================================
-    # Export to Excel (per URL)
-    # =================================================================
-    if excel_exporter and all_posts:
-        log.info(f"\n📊 Generating Excel file...")
-
-        if include_comments:
-            excel_exporter.add_comments_sheet(all_posts)
-
-        excel_bytes = excel_exporter.save_to_bytes()
-        source_name = scraper.get_source_name() or entity_id
-        # Apify KVS keys only allow: a-zA-Z0-9!-_.'()
-        safe_name = source_name.replace(" ", "_")
-        safe_name = "".join(
-            c for c in safe_name if c.isalnum() or c in ("-", "_", ".", "'", "(", ")", "!")
-        ).strip() or "facebook_posts"
-
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        filename = f"{safe_name}_{timestamp}.xlsx"
-
-        kvs = await Actor.open_key_value_store()
-        await kvs.set_value(
-            filename,
-            excel_bytes,
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-
-        log.info(f"✅ Excel saved: {filename} ({len(excel_bytes) / 1024:.1f} KB)")
-        log.info(f"   Rows: {excel_exporter.get_stats()['total_rows']}")
-        log.info(f"   Sheets: {excel_exporter.get_stats()['total_sheets']}")
-
-        # Upload Excel to GDrive
-        if gdrive_uploader:
-            try:
-                excel_link = await gdrive_uploader.upload_excel(
-                    excel_bytes=excel_bytes,
-                    filename=filename,
-                )
-                if excel_link:
-                    log.info(f"☁️ Excel uploaded to GDrive: {excel_link}")
-            except Exception as e:
-                log.warning(f"⚠️ Failed to upload Excel to GDrive: {e}")
 
     # =================================================================
     # Per-URL Stats
@@ -398,11 +338,16 @@ async def main() -> None:
             log.info(f"   {i}. {u}")
 
         # =================================================================
-        # 2. Initialize Shared Components (engine + fb_dtsg)
+        # 2. Initialize Shared Components (engine + fb_dtsg + excel + gdrive)
         # =================================================================
         proxy_url = actor_input.get("proxyUrl", "").strip() or None
         proxy_manager = ProxyManager(proxy_url=proxy_url)
         fb_dtsg = actor_input.get("fbDtsg", "").strip()
+        excel_export = actor_input.get("excelExport", True)
+        excel_photo_mode = actor_input.get("excelPhotoMode", "hyperlinks")
+        include_comments = actor_input.get("includeComments", False)
+        gdrive_enabled = actor_input.get("gdriveEnabled", False)
+        gdrive_creds_str = actor_input.get("gdriveCredentials", "").strip()
 
         engine = GraphQLEngine(
             cookies=cookies,
@@ -425,6 +370,29 @@ async def main() -> None:
         else:
             log.info("🔑 Using provided fb_dtsg token")
 
+        # Shared Excel exporter (ONE file for ALL URLs)
+        excel_exporter = ExcelExporter(photo_mode=excel_photo_mode) if excel_export else None
+
+        # Shared GDrive uploader (ONE instance for ALL URLs)
+        gdrive_uploader = None
+        if gdrive_enabled and gdrive_creds_str:
+            try:
+                from .gdrive_uploader import GDriveUploader
+                gdrive_creds_list = json.loads(gdrive_creds_str)
+                if isinstance(gdrive_creds_list, dict):
+                    gdrive_creds_list = [gdrive_creds_list]
+                gdrive_uploader = GDriveUploader(
+                    credentials_list=gdrive_creds_list,
+                    source_name="bulk_scrape",
+                    source_type="page",
+                )
+                await gdrive_uploader.initialize()
+                log.info(f"☁️ Google Drive upload enabled ({len(gdrive_creds_list)} account(s))")
+            except json.JSONDecodeError:
+                log.warning("⚠️ Invalid gdriveCredentials JSON. Skipping Drive upload.")
+            except Exception as e:
+                log.warning(f"⚠️ Could not initialize GDrive uploader: {e}")
+
         # =================================================================
         # 3. Scrape Each URL Sequentially
         # =================================================================
@@ -441,6 +409,8 @@ async def main() -> None:
                     fb_dtsg=fb_dtsg,
                     actor_input=actor_input,
                     grand_total_posts=grand_total_posts,
+                    excel_exporter=excel_exporter,
+                    gdrive_uploader=gdrive_uploader,
                 )
             except Exception as e:
                 log.error(f"❌ Error scraping URL {url_idx}/{len(url_list)} ({url}): {e}")
@@ -448,7 +418,54 @@ async def main() -> None:
                 continue
 
         # =================================================================
-        # 4. Grand Total Summary
+        # 4. Export Combined Excel (ONE file for ALL URLs)
+        # =================================================================
+        if excel_exporter and grand_total_posts:
+            log.info(f"\n📊 Generating combined Excel file for all {len(url_list)} URL(s)...")
+
+            if include_comments:
+                excel_exporter.add_comments_sheet(grand_total_posts)
+
+            excel_bytes = excel_exporter.save_to_bytes()
+
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            if len(url_list) == 1:
+                # Single URL — use source name for filename
+                source_name = grand_total_posts[0].source_name if grand_total_posts else "facebook_posts"
+                safe_name = source_name.replace(" ", "_")
+                safe_name = "".join(
+                    c for c in safe_name if c.isalnum() or c in ("-", "_", ".", "'", "(", ")", "!")
+                ).strip() or "facebook_posts"
+            else:
+                safe_name = f"bulk_{len(url_list)}_pages"
+
+            filename = f"{safe_name}_{timestamp}.xlsx"
+
+            kvs = await Actor.open_key_value_store()
+            await kvs.set_value(
+                filename,
+                excel_bytes,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+
+            log.info(f"✅ Excel saved: {filename} ({len(excel_bytes) / 1024:.1f} KB)")
+            log.info(f"   Rows: {excel_exporter.get_stats()['total_rows']}")
+            log.info(f"   Sheets: {excel_exporter.get_stats()['total_sheets']}")
+
+            # Upload combined Excel to GDrive
+            if gdrive_uploader:
+                try:
+                    excel_link = await gdrive_uploader.upload_excel(
+                        excel_bytes=excel_bytes,
+                        filename=filename,
+                    )
+                    if excel_link:
+                        log.info(f"☁️ Excel uploaded to GDrive: {excel_link}")
+                except Exception as e:
+                    log.warning(f"⚠️ Failed to upload Excel to GDrive: {e}")
+
+        # =================================================================
+        # 5. Grand Total Summary
         # =================================================================
         engine_stats = engine.get_stats()
         proxy_stats = proxy_manager.get_stats()
