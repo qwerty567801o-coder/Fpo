@@ -32,28 +32,46 @@ log = logging.getLogger(__name__)
 # =============================================================================
 
 def parse_fb_response(text: str) -> list[dict]:
-    """Parse a Facebook GraphQL response into a list of data blocks."""
-    text = text.replace(FB_RESPONSE_PREFIX, "").strip()
-    extracted = _extract_data_blocks(text)
-    cleaned = _clean_data_blocks(extracted)
-    return cleaned
+    """Parse a Facebook GraphQL response into a list of data blocks.
+    
+    Facebook returns multiple JSON objects separated by newlines,
+    each potentially prefixed with 'for (;;);'. We parse each line
+    and extract the 'data' key from each.
+    """
+    blocks = []
+    # Split by newlines — each line is a separate JSON response
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        # Strip anti-XSSI prefix
+        if line.startswith(FB_RESPONSE_PREFIX):
+            line = line[len(FB_RESPONSE_PREFIX):]
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict) and "data" in obj:
+                data = obj["data"]
+                if isinstance(data, dict):
+                    # Remove noise
+                    data.pop("errors", None)
+                    data.pop("extensions", None)
+                    blocks.append(data)
+        except json.JSONDecodeError:
+            continue
+    
+    # Fallback: if line-by-line found nothing, try the old brace-counting method
+    if not blocks:
+        log.debug("Line-by-line parsing found no data blocks, trying brace-counting fallback...")
+        raw = text.replace(FB_RESPONSE_PREFIX, "").strip()
+        blocks = _extract_data_blocks_fallback(raw)
+    
+    return blocks
 
 
-def parse_fb_json_first(response_text: str) -> dict:
-    """Parse Facebook response and return the first valid JSON object."""
-    text = response_text.strip()
-    if text.startswith(FB_RESPONSE_PREFIX):
-        text = text[len(FB_RESPONSE_PREFIX):]
-    first_line = text.split("\n")[0].strip()
-    try:
-        return json.loads(first_line)
-    except json.JSONDecodeError as e:
-        log.warning(f"Failed to parse first JSON block: {e}")
-        return {}
-
-
-def _extract_data_blocks(raw_text: str) -> list[dict]:
-    """Extract all JSON objects containing 'data' keys using brace-depth counting."""
+def _extract_data_blocks_fallback(raw_text: str) -> list[dict]:
+    """Fallback: Extract JSON objects containing 'data' keys using brace-depth counting."""
     blocks = []
     i = 0
     n = len(raw_text)
@@ -82,6 +100,19 @@ def _extract_data_blocks(raw_text: str) -> list[dict]:
         else:
             break
     return blocks
+
+
+def parse_fb_json_first(response_text: str) -> dict:
+    """Parse Facebook response and return the first valid JSON object."""
+    text = response_text.strip()
+    if text.startswith(FB_RESPONSE_PREFIX):
+        text = text[len(FB_RESPONSE_PREFIX):]
+    first_line = text.split("\n")[0].strip()
+    try:
+        return json.loads(first_line)
+    except json.JSONDecodeError as e:
+        log.warning(f"Failed to parse first JSON block: {e}")
+        return {}
 
 
 def _clean_data_blocks(blocks: list[dict]) -> list[dict]:

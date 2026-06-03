@@ -213,6 +213,15 @@ class PostScraper:
             log.info(f"  Found {len(story_nodes)} posts on page {page_num}")
             log.info(f"  Next cursor: {'yes' if next_cursor else 'no'}")
 
+            if not next_cursor and page_num == 1:
+                log.info(f"  📝 DEBUG: {len(data)} data blocks received")
+                for bi, block in enumerate(data):
+                    keys = list(block.keys()) if isinstance(block, dict) else "not-a-dict"
+                    log.info(f"  📝 Block {bi}: keys={keys}")
+                    if isinstance(block, dict) and "node" in block:
+                        node_keys = list(block["node"].keys()) if isinstance(block["node"], dict) else "not-a-dict"
+                        log.info(f"  📝 Block {bi}.node: keys={node_keys}")
+
             if not story_nodes:
                 log.info("  No story nodes found. Stopping.")
                 break
