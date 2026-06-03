@@ -109,6 +109,12 @@
       "enumTitles": ["Clickable URL Links", "No Media Links"],
       "editor": "select"
     },
+    "saveScreenshots": {
+      "title": "Save Post Images",
+      "type": "boolean",
+      "description": "Download and save post images/media to the key-value store. Each image is saved with its post code as the filename for easy matching with Excel rows.\n\nDisable this to save bandwidth and storage if you only need the text data and media URLs.",
+      "default": false
+    },
     "startDate": {
       "title": "Start Date",
       "type": "string",

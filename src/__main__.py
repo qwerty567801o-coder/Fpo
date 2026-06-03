@@ -53,6 +53,7 @@ async def main() -> None:
         proxy_url = actor_input.get("proxyUrl", "").strip() or None
         excel_export = actor_input.get("excelExport", True)
         excel_photo_mode = actor_input.get("excelPhotoMode", "hyperlinks")
+        save_screenshots = actor_input.get("saveScreenshots", False)
 
         # Date filter
         start_date = actor_input.get("startDate", "").strip()
@@ -196,12 +197,31 @@ async def main() -> None:
         all_posts = []
 
         async def on_post_scraped(post, total, limit):
-            """Callback — push to dataset + add to Excel + upload to GDrive."""
+            """Callback — push to dataset + add to Excel + save images + upload to GDrive."""
             all_posts.append(post)
             await Actor.push_data(post.to_dataset_dict())
 
             if excel_exporter:
                 excel_exporter.add_post(post)
+
+            # Save post images to key-value store (optional)
+            if save_screenshots and post.media:
+                kvs = await Actor.open_key_value_store()
+                for idx, m in enumerate(post.media, start=1):
+                    img_url = m.url or m.thumbnail_url
+                    if not img_url or m.type in ("video", "reel", "live_video"):
+                        continue  # Only save images, not full videos
+                    try:
+                        import httpx as _httpx
+                        async with _httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+                            resp = await client.get(img_url)
+                            resp.raise_for_status()
+                            content_type = resp.headers.get("content-type", "image/jpeg")
+                            key = f"{post.post_code}_img{idx}"
+                            await kvs.set_value(key, resp.content, content_type=content_type)
+                            log.debug(f"  📸 Saved {key}")
+                    except Exception as e:
+                        log.debug(f"  ⚠️ Could not save image {idx} for {post.post_code}: {e}")
 
             # Upload post media to Google Drive
             if gdrive_uploader and post.media:

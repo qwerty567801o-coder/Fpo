@@ -196,22 +196,74 @@ class PostData:
     def poll_options_str(self) -> str:
         return " | ".join(self.poll_options) if self.poll_options else ""
 
+    @property
+    def hashtags(self) -> str:
+        """Extract hashtags from post text."""
+        import re
+        tags = re.findall(r'#\w+', self.text) if self.text else []
+        return ", ".join(tags) if tags else ""
+
+    @property
+    def mentions(self) -> str:
+        """Extract @mentions from post text."""
+        import re
+        ments = re.findall(r'@[\w.]+', self.text) if self.text else []
+        return ", ".join(ments) if ments else ""
+
+    @property
+    def source_type_label(self) -> str:
+        """Formatted source type label: Page, Group, or Profile."""
+        labels = {"page": "Page", "group": "Group", "profile": "Profile"}
+        return labels.get(self.source_type, self.source_type.capitalize() if self.source_type else "")
+
     def to_dataset_dict(self) -> dict:
-        """Convert to a flat dictionary suitable for Apify Dataset."""
+        """Convert to a flat dictionary suitable for Apify Dataset.
+        
+        Columns are organized in logical groups:
+        1. Source Info (what FB link type is being scraped)
+        2. Post Identity (unique IDs and URL)
+        3. Content (text, type, audience)
+        4. Date & Time
+        5. Author
+        6. Engagement (reactions, comments, shares)
+        7. Media (counts and URLs)
+        8. AI Analysis
+        9. Location & Tags
+        10. Links & URLs
+        11. Shared Post Info
+        12. Special Content (polls, events, life events)
+        13. GDrive
+        14. Comments
+        15. Scraped metadata
+        """
         return {
+            # ── 1. SOURCE INFO ──
+            "source_type": self.source_type_label,
+            "source_name": self.source_name,
+
+            # ── 2. POST IDENTITY ──
             "post_code": self.post_code,
             "post_id": self.post_id,
             "post_url": self.post_url,
+
+            # ── 3. CONTENT ──
             "post_type": self.post_type,
-            "audience": self.audience,
-            "author_name": self.author.name,
-            "author_profile_url": self.author.profile_url,
             "text": self.text,
-            "created_at": self.created_at,
+            "audience": self.audience,
+            "hashtags": self.hashtags,
+            "mentions": self.mentions,
+
+            # ── 4. DATE & TIME ──
             "date_posted": self.date_posted,
             "time_posted": self.time_posted,
+            "created_at": self.created_at,
             "created_timestamp": self.created_timestamp,
-            # Reactions
+
+            # ── 5. AUTHOR ──
+            "author_name": self.author.name,
+            "author_profile_url": self.author.profile_url,
+
+            # ── 6. ENGAGEMENT ──
             "reaction_count": self.reactions.total,
             "reactions_like": self.reactions.like,
             "reactions_love": self.reactions.love,
@@ -222,7 +274,8 @@ class PostData:
             "reactions_care": self.reactions.care,
             "comment_count": self.comment_count,
             "share_count": self.share_count,
-            # Media
+
+            # ── 7. MEDIA ──
             "media_count": self.media_count,
             "photo_count": self.photo_count,
             "video_count": self.video_count,
@@ -231,53 +284,72 @@ class PostData:
             "gif_count": self.gif_count,
             "media_urls": self.media_urls,
             "media": [m.to_dict() for m in self.media],
-            # URLs
+
+            # ── 8. AI ANALYSIS ──
+            "ai_analysis": self.ai_analysis,
+
+            # ── 9. LOCATION & TAGS ──
+            "location": self.location,
+            "location_address": self.location_address,
+            "tagged_people": self.tagged_people,
+            "feeling_activity": self.feeling_activity,
+
+            # ── 10. LINKS & URLS ──
             "shared_urls": self.shared_urls,
             "link_title": self.link_title,
             "link_description": self.link_description,
             "link_domain": self.link_domain,
-            # Context
-            "feeling_activity": self.feeling_activity,
-            "location": self.location,
-            "location_address": self.location_address,
-            "tagged_people": self.tagged_people,
-            "life_event": self.life_event,
-            "life_event_type": self.life_event_type,
-            # Shared post
+
+            # ── 11. SHARED POST ──
             "is_shared_post": self.is_shared_post,
             "shared_from_name": self.shared_from_name,
             "shared_from_url": self.shared_from_url,
-            # Poll
+
+            # ── 12. SPECIAL CONTENT ──
             "poll_question": self.poll_question,
             "poll_options": self.poll_options,
-            # Event
             "event_name": self.event_name,
             "event_url": self.event_url,
-            # Comments
-            "comments": [c.to_dict() for c in self.comments] if self.comments else [],
-            # AI Analysis
-            "ai_analysis": self.ai_analysis,
+            "life_event": self.life_event,
+            "life_event_type": self.life_event_type,
+
+            # ── 13. GDRIVE ──
             "gdrive_folder_link": self.gdrive_folder_link,
-            # Meta
-            "source_type": self.source_type,
-            "source_name": self.source_name,
+
+            # ── 14. COMMENTS ──
+            "comments": [c.to_dict() for c in self.comments] if self.comments else [],
+
+            # ── 15. META ──
             "scraped_at": self.scraped_at,
         }
 
     def to_excel_row(self) -> list:
-        """Convert to a flat list for Excel row."""
+        """Convert to a flat list for Excel row.
+        
+        Column order matches EXCEL_HEADERS — grouped logically.
+        """
         return [
+            # ── SOURCE INFO ──
+            self.source_type_label,
+            self.source_name,
+            # ── POST IDENTITY ──
             self.post_code,
             self.post_id,
             self.post_url,
+            # ── CONTENT ──
             self.post_type,
-            self.audience,
-            self.author.name,
-            self.author.profile_url,
             self.text,
+            self.audience,
+            self.hashtags,
+            self.mentions,
+            # ── DATE & TIME ──
             self.date_posted,
             self.time_posted,
             self.created_at,
+            # ── AUTHOR ──
+            self.author.name,
+            self.author.profile_url,
+            # ── ENGAGEMENT ──
             self.reactions.total,
             self.reactions.like,
             self.reactions.love,
@@ -288,7 +360,7 @@ class PostData:
             self.reactions.care,
             self.comment_count,
             self.share_count,
-            # Media
+            # ── MEDIA ──
             self.media_count,
             self.photo_count,
             self.video_count,
@@ -296,45 +368,57 @@ class PostData:
             self.live_video_count,
             self.gif_count,
             self.media_urls,
-            # URLs & Links
+            # ── AI ANALYSIS ──
+            self.ai_analysis,
+            # ── LOCATION & TAGS ──
+            self.location,
+            self.location_address,
+            self.tagged_people_str,
+            self.feeling_activity,
+            # ── LINKS ──
             self.shared_urls_str,
             self.link_title,
+            self.link_description,
             self.link_domain,
-            # Context
-            self.feeling_activity,
-            self.location,
-            self.tagged_people_str,
-            self.life_event,
-            # Shared
+            # ── SHARED POST ──
             self.is_shared_post,
             self.shared_from_name,
-            # Poll
+            self.shared_from_url,
+            # ── SPECIAL CONTENT ──
             self.poll_question,
             self.poll_options_str,
-            # Event
             self.event_name,
-            # AI
-            self.ai_analysis,
+            self.event_url,
+            self.life_event,
+            self.life_event_type,
+            # ── GDRIVE ──
             self.gdrive_folder_link,
-            # Meta
-            self.source_type,
-            self.source_name,
         ]
 
 
-# Excel header row matching to_excel_row() order
+# Excel header row matching to_excel_row() order — grouped logically
 EXCEL_HEADERS = [
-    "Post Code",
+    # ── SOURCE INFO ──
+    "Source Type",           # Page / Group / Profile
+    "Source Name",           # ABS-CBN News, etc.
+    # ── POST IDENTITY ──
+    "Post Code",             # POST_001_xxx (matches GDrive folder)
     "Post ID",
     "Post URL",
-    "Post Type",
-    "Audience",
-    "Author Name",
-    "Author Profile URL",
+    # ── CONTENT ──
+    "Post Type",             # photo, video, reel, album, etc.
     "Post Text",
+    "Audience",              # Public, Friends, Group members, etc.
+    "Hashtags",              # #news, #trending
+    "Mentions",              # @username
+    # ── DATE & TIME ──
     "Date Posted",
     "Time Posted",
     "Created At (ISO)",
+    # ── AUTHOR ──
+    "Author Name",
+    "Author Profile URL",
+    # ── ENGAGEMENT ──
     "Total Reactions",
     "👍 Like",
     "❤️ Love",
@@ -345,7 +429,7 @@ EXCEL_HEADERS = [
     "🤗 Care",
     "Comment Count",
     "Share Count",
-    # Media
+    # ── MEDIA ──
     "Media Count",
     "Photo Count",
     "Video Count",
@@ -353,27 +437,30 @@ EXCEL_HEADERS = [
     "Live Video Count",
     "GIF Count",
     "Media URLs",
-    # URLs & Links
+    # ── AI ANALYSIS ──
+    "AI Analysis",           # AI-generated description of media
+    # ── LOCATION & TAGS ──
+    "Location",
+    "Location Address",
+    "Tagged People",
+    "Feeling / Activity",
+    # ── LINKS ──
     "Shared URLs",
     "Link Title",
+    "Link Description",
     "Link Domain",
-    # Context
-    "Feeling / Activity",
-    "Location / Check-in",
-    "Tagged People",
-    "Life Event",
-    # Shared
+    # ── SHARED POST ──
     "Is Shared Post",
-    "Shared From",
-    # Poll
+    "Shared From Name",
+    "Shared From URL",
+    # ── SPECIAL CONTENT ──
     "Poll Question",
     "Poll Options",
-    # Event
     "Event Name",
-    # AI
-    "AI Analysis",
+    "Event URL",
+    "Life Event",
+    "Life Event Type",
+    # ── GDRIVE ──
     "GDrive Folder Link",
-    # Meta
-    "Source Type",
-    "Source Name",
 ]
+
