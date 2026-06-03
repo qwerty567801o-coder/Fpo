@@ -98,6 +98,8 @@ class MediaHandler:
                         thumbnail_url=thumbnail,
                         width=single_media.get("width"),
                         height=single_media.get("height"),
+                        accessibility_caption=single_media.get("accessibility_caption", ""),
+                        video_transcript=single_media.get("captions_url", "") or single_media.get("transcript", ""),
                         duration_seconds=duration,
                         view_count=view_count,
                     )
@@ -139,6 +141,8 @@ class MediaHandler:
                         media_id=media_node.get("id", ""),
                         type=media_type,
                         url=playable_url,
+                        accessibility_caption=media_node.get("accessibility_caption", ""),
+                        video_transcript=media_node.get("captions_url", "") or media_node.get("transcript", ""),
                     )
                     media_items.append(item)
                     self._increment_counter(media_type)

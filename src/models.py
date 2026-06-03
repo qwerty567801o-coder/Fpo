@@ -18,6 +18,7 @@ class MediaItem:
     height: Optional[int] = None
     accessibility_caption: str = ""
     ai_caption: str = ""  # AI-generated description (more accurate than accessibility_caption)
+    video_transcript: str = ""  # Transcript/captions for videos if available
     duration_seconds: Optional[float] = None
     view_count: Optional[int] = None
 
@@ -232,6 +233,11 @@ class PostData:
     @property
     def tagged_people_str(self) -> str:
         return ", ".join(self.tagged_people) if self.tagged_people else ""
+        
+    @property
+    def video_transcripts_str(self) -> str:
+        transcripts = [m.video_transcript for m in self.media if getattr(m, 'video_transcript', '')]
+        return " | ".join(transcripts) if transcripts else ""
 
     @property
     def shared_urls_str(self) -> str:
@@ -443,6 +449,7 @@ class PostData:
             self.poll_count,
             self.link_count,
             self.media_urls,
+            self.video_transcripts_str,
             # ── AI ANALYSIS ──
             self.ai_analysis,
             # ── LOCATION & TAGS ──
@@ -537,6 +544,7 @@ EXCEL_HEADERS = [
     "Poll Count",
     "Link Count",
     "Media URLs",
+    "Video Transcript",
     # ── AI ANALYSIS ──
     "AI Analysis",           # AI-generated description of media
     # ── LOCATION & TAGS ──
