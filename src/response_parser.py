@@ -531,10 +531,12 @@ def extract_reaction_breakdown(node: dict) -> dict:
         edges = top_reactions.get("edges", [])
         for edge in edges:
             reaction_node = edge.get("node", {})
-            reaction_type = reaction_node.get("reaction_type", "").lower()
+            reaction_type = (reaction_node.get("reaction_type") or reaction_node.get("localized_name") or "").lower()
             count = edge.get("reaction_count", 0)
             if reaction_type in breakdown:
                 breakdown[reaction_type] = count
+            elif reaction_type == "care":
+                breakdown["care"] = count
     total = extract_reaction_count(node)
     if total > 0:
         breakdown["total"] = total
