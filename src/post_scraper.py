@@ -125,7 +125,7 @@ class PostScraper:
     def _build_variables(self, cursor: Optional[str] = None) -> dict:
         if self.target_type == TargetType.GROUP:
             variables = {
-                "count": 3,
+                "count": 10,
                 "cursor": cursor,
                 "feedLocation": "GROUP",
                 "feedType": "DISCUSSION",
@@ -135,17 +135,19 @@ class PostScraper:
                 "privacySelectorRenderLocation": "COMET_STREAM",
                 "renderLocation": "group",
                 "scale": 2,
-                "stream_initial_count": 1,
+                "stream_initial_count": 10,
                 "useDefaultActor": False,
                 "id": self.entity_id,
             }
         else:
             variables = {
+                "count": 10,
                 "cursor": cursor,
                 "id": self.entity_id,
                 "feedLocation": "TIMELINE",
                 "renderLocation": "timeline",
                 "scale": 2,
+                "stream_initial_count": 10,
                 "useDefaultActor": False,
             }
             # Pass beforeTime to Facebook's API so it returns posts
