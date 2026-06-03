@@ -39,14 +39,11 @@
       "sectionCaption": "Scraping Options",
       "sectionDescription": "Configure what and how much to scrape. ALL post types are scraped by default (photos, videos, reels, live videos, GIFs, links, polls, events, etc.)"
     },
-    "scrapeMode": {
-      "title": "Scrape Mode",
-      "type": "string",
-      "description": "Choose what to scrape and export. 'Posts Only' gets the main posts. 'Comments Only' gets comments and replies for the posts. 'Both' gets everything.",
-      "default": "posts",
-      "enum": ["posts", "comments", "both"],
-      "enumTitles": ["Posts Only", "Comments Only", "Posts & Comments"],
-      "editor": "select"
+    "includeComments": {
+      "title": "Include Comments",
+      "type": "boolean",
+      "description": "Also scrape all comments and replies for each post. This significantly increases scraping time.",
+      "default": false
     },
     "includeMedia": {
       "title": "Include Media URLs",
