@@ -124,7 +124,7 @@ class PostScraper:
 
     def _build_variables(self, cursor: Optional[str] = None) -> dict:
         if self.target_type == TargetType.GROUP:
-            return {
+            variables = {
                 "count": 3,
                 "cursor": cursor,
                 "feedLocation": "GROUP",
@@ -140,15 +140,20 @@ class PostScraper:
                 "id": self.entity_id,
             }
         else:
-            return {
-                "count": 3,
+            variables = {
                 "cursor": cursor,
                 "id": self.entity_id,
                 "feedLocation": "TIMELINE",
                 "renderLocation": "timeline",
                 "scale": 2,
                 "useDefaultActor": False,
+                "postedBy": {"group": "OWNER"},
             }
+            # Pass beforeTime to Facebook's API so it returns posts
+            # before our end date (server-side filtering, like the extension does)
+            if self._end_ts:
+                variables["beforeTime"] = self._end_ts
+        return variables
 
     async def scrape(
         self,
