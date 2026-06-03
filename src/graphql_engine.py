@@ -68,17 +68,25 @@ class GraphQLEngine:
         """Close the HTTP client."""
         await self._client.aclose()
 
-    def _build_payload(self, doc_id: str, variables: dict) -> dict:
-        """Build the GraphQL POST payload."""
+    def _build_payload(self, doc_id: str, variables: dict, friendly_name: str = "") -> dict:
+        """Build the GraphQL POST payload.
+        
+        Matches the format used by Facebook's internal XHR module
+        (as used by browser extensions like ESUIT).
+        """
         user_id = self.cookies.get("c_user", "0")
-        return {
+        payload = {
             "av": user_id,
             "__user": user_id,
             "__a": "1",
             "fb_dtsg": self.fb_dtsg,
+            "fb_api_caller_class": "RelayModern",
+            "fb_api_req_friendly_name": friendly_name,
+            "server_timestamps": "true",
             "doc_id": doc_id,
             "variables": json.dumps(variables),
         }
+        return payload
 
     async def request(
         self,
@@ -100,7 +108,7 @@ class GraphQLEngine:
             user_agent=self._user_agent,
             friendly_name=friendly_name,
         )
-        payload = self._build_payload(doc_id, variables)
+        payload = self._build_payload(doc_id, variables, friendly_name)
 
         for attempt in range(1, self.max_retries + 1):
             try:
@@ -289,13 +297,6 @@ class GraphQLEngine:
         2. Fetch the current doc_id for CometSinglePostDialogContentQuery 
            from a remote config server (same approach as browser extensions)
         3. POST a GraphQL request with storyID + doc_id to get the full Story node
-        
-        Args:
-            post_url: Full Facebook post permalink URL
-            
-        Returns:
-            A Story node dict with full data (comet_sections, feedback, etc.),
-            or None if extraction failed.
         """
         import re
         import base64 as base64_mod
@@ -303,38 +304,98 @@ class GraphQLEngine:
         if not post_url:
             return None
             
-        log.info(f"  🔗 Fetching shared post: {post_url[:80]}...")
+        log.info(f"  === SHARED POST FETCH START ===")
+        log.info(f"  URL: {post_url}")
         
         try:
             # ── Step 1: GET the post URL to extract storyID ──
+            log.info(f"  [Step 1] Fetching post URL to extract storyID...")
             headers = get_base_headers(user_agent=self._user_agent)
             self._total_requests += 1
             response = await self._client.get(post_url, headers=headers)
             
+            log.info(f"  [Step 1] HTTP status: {response.status_code}, "
+                     f"size: {len(response.text)} bytes, "
+                     f"final URL: {str(response.url)[:100]}")
+            
             if response.status_code != 200:
-                log.warning(f"  ⚠️ Failed to fetch post page: HTTP {response.status_code}")
-                return None
+                log.warning(f"  [Step 1] FAILED: HTTP {response.status_code}")
+                
+                # For /reel/ URLs that return 400, try converting to watch URL
+                if "/reel/" in post_url:
+                    reel_match = re.search(r'/reel/(\d+)', post_url)
+                    if reel_match:
+                        reel_id = reel_match.group(1)
+                        alt_url = f"https://www.facebook.com/watch/?v={reel_id}"
+                        log.info(f"  [Step 1] Reel detected, trying watch URL: {alt_url}")
+                        self._total_requests += 1
+                        response = await self._client.get(alt_url, headers=headers)
+                        log.info(f"  [Step 1] Watch URL: HTTP {response.status_code}, "
+                                 f"{len(response.text)} bytes")
+                        if response.status_code != 200:
+                            return None
+                    else:
+                        return None
+                else:
+                    return None
             
             page_text = response.text
             self.proxy_manager.on_success()
-            log.info(f"  📄 Got {len(page_text)} bytes of HTML")
             
-            # Extract storyID from the HTML
-            # Facebook embeds it as: "storyID":"<base64_encoded_id>"
+            # Check if we got a login page
+            if "/login/" in page_text[:3000].lower() or "login_form" in page_text[:3000]:
+                log.warning(f"  [Step 1] FAILED: Got login page redirect!")
+                return None
+            
+            # Extract storyID from the HTML — try multiple patterns
             story_id = None
+            
+            # Pattern 1: "storyID":"..." (most common for posts)
             story_id_match = re.search(r'"storyID"\s*:\s*"([^"]+)"', page_text)
             if story_id_match:
                 story_id = story_id_match.group(1)
-                log.info(f"  🔑 Found storyID: {story_id[:50]}...")
-            else:
-                log.warning(f"  ⚠️ No storyID found in post HTML")
+                log.info(f"  [Step 1] Found storyID: {story_id[:60]}...")
+                try:
+                    decoded = base64_mod.b64decode(story_id).decode('utf-8')
+                    log.info(f"  [Step 1] Decoded storyID: {decoded}")
+                except Exception:
+                    log.info(f"  [Step 1] storyID is not base64 decodable (raw value)")
+            
+            # Pattern 2: "story_id":"..." (alternative format)
+            if not story_id:
+                m = re.search(r'"story_id"\s*:\s*"([^"]+)"', page_text)
+                if m:
+                    story_id = m.group(1)
+                    log.info(f"  [Step 1] Found story_id: {story_id[:60]}...")
+            
+            # Pattern 3: For reels/videos — build storyID from video_id
+            if not story_id and "/reel/" in post_url:
+                reel_match = re.search(r'/reel/(\d+)', post_url)
+                if reel_match:
+                    reel_id = reel_match.group(1)
+                    # Try to find any storyID that contains this reel_id
+                    m = re.search(r'"storyID"\s*:\s*"([^"]*' + reel_id + r'[^"]*)"', page_text)
+                    if m:
+                        story_id = m.group(1)
+                        log.info(f"  [Step 1] Found storyID with reel ID: {story_id[:60]}...")
+            
+            if not story_id:
+                log.warning(f"  [Step 1] FAILED: No storyID found in HTML!")
+                has_checkpoint = "checkpoint" in page_text[:5000].lower()
+                has_comet = "CometSinglePost" in page_text
+                has_story = '"storyID"' in page_text
+                log.info(f"  [Step 1] HTML debug: checkpoint={has_checkpoint}, "
+                         f"CometSinglePost={has_comet}, storyID_raw={has_story}")
+                log.info(f"  [Step 1] First 500 chars: {page_text[:500]}")
                 return None
             
-            # ── Step 2: Get the doc_id for CometSinglePostDialogContentQuery ──
+            # ── Step 2: Get the doc_id ──
+            log.info(f"  [Step 2] Fetching doc_id from ESUIT server...")
             doc_id = await self._get_single_post_doc_id()
             if not doc_id:
-                log.warning(f"  ⚠️ Could not get doc_id for single post query")
+                log.warning(f"  [Step 2] FAILED: Could not get doc_id")
                 return None
+            log.info(f"  [Step 2] Got doc_id: {doc_id}")
             
             # ── Step 3: Make GraphQL request ──
             variables = {
@@ -346,7 +407,6 @@ class GraphQLEngine:
                 "storyID": story_id,
                 "useDefaultActor": False,
                 "scale": 1,
-                # Required Relay internal provider variables
                 "__relay_internal__pv__GHLShouldChangeAdIdFieldNamerelayprovider": False,
                 "__relay_internal__pv__GHLShouldChangeSponsoredDataFieldNamerelayprovider": False,
                 "__relay_internal__pv__IsWorkUserrelayprovider": False,
@@ -363,36 +423,67 @@ class GraphQLEngine:
                 "__relay_internal__pv__FBReelsIFUTileContent_reelsIFUPlayOnHoverrelayprovider": False,
             }
             
-            log.info(f"  🔗 Making CometSinglePostDialogContentQuery (doc_id={doc_id})...")
+            log.info(f"  [Step 3] Making CometSinglePostDialogContentQuery...")
+            log.info(f"  [Step 3] doc_id={doc_id}, storyID={story_id[:40]}...")
+            log.info(f"  [Step 3] fb_dtsg={'SET' if self.fb_dtsg else 'MISSING!'}")
+            
             data_blocks = await self.request(
                 doc_id=doc_id,
                 variables=variables,
                 friendly_name="CometSinglePostDialogContentQuery",
             )
             
+            log.info(f"  [Step 3] GraphQL returned: {len(data_blocks) if data_blocks else 0} blocks")
+            
             if data_blocks:
+                # Log each block's structure
+                for i, block in enumerate(data_blocks[:5]):
+                    if isinstance(block, dict):
+                        keys = list(block.keys())[:10]
+                        log.info(f"  [Step 3] Block {i} keys: {keys}")
+                        # Check for errors
+                        if "errors" in block:
+                            log.warning(f"  [Step 3] Block {i} has ERRORS: {json.dumps(block['errors'])[:300]}")
+                        # Check for data
+                        if "data" in block:
+                            data_val = block["data"]
+                            if isinstance(data_val, dict):
+                                log.info(f"  [Step 3] Block {i}.data keys: {list(data_val.keys())[:10]}")
+                                node = data_val.get("node") or data_val.get("story")
+                                if node and isinstance(node, dict):
+                                    log.info(f"  [Step 3] Block {i}.data.node __typename={node.get('__typename')}")
+                                    log.info(f"  [Step 3] Block {i}.data.node keys: {list(node.keys())[:15]}")
+                    else:
+                        log.info(f"  [Step 3] Block {i} type: {type(block)}")
+                
                 # Search for the Story node in the response
                 for block in data_blocks:
                     story_node = self._find_story_node(block)
                     if story_node:
-                        log.info(f"  ✅ Got full Story node via SinglePost query!")
+                        # Log what we found
+                        cs = story_node.get("comet_sections", {})
+                        fb = story_node.get("feedback", {})
+                        log.info(f"  [Step 3] SUCCESS! Got Story node!")
+                        log.info(f"  [Step 3] comet_sections keys: {list(cs.keys()) if isinstance(cs, dict) else 'N/A'}")
+                        log.info(f"  [Step 3] feedback keys: {list(fb.keys())[:10] if isinstance(fb, dict) else 'N/A'}")
                         return story_node
                 
-                log.warning(f"  ⚠️ GraphQL returned {len(data_blocks)} blocks but no Story node")
-                # Log what we got for debugging
-                for i, block in enumerate(data_blocks[:3]):
-                    keys = list(block.keys()) if isinstance(block, dict) else f"type={type(block)}"
-                    log.debug(f"    Block {i} keys: {keys}")
+                log.warning(f"  [Step 3] No Story node found in any block")
+                # Dump first block content for debugging
+                if data_blocks and isinstance(data_blocks[0], dict):
+                    snippet = json.dumps(data_blocks[0])[:1000]
+                    log.info(f"  [Step 3] First block snippet: {snippet}")
             else:
-                log.warning(f"  ⚠️ GraphQL returned empty response")
+                log.warning(f"  [Step 3] GraphQL returned empty/null response")
             
+            log.info(f"  === SHARED POST FETCH FAILED ===")
             return None
                 
         except Exception as e:
             self._failed_requests += 1
-            log.warning(f"  ⚠️ Error fetching shared post: {e}")
+            log.warning(f"  === SHARED POST FETCH ERROR: {e} ===")
             import traceback
-            log.debug(traceback.format_exc())
+            log.info(traceback.format_exc())
             return None
     
     async def _get_single_post_doc_id(self) -> Optional[str]:
