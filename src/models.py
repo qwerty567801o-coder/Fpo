@@ -296,6 +296,7 @@ class PostData:
             # ── 2. POST IDENTITY ──
             "post_code": self.post_code,
             "post_id": self.post_id,
+            "feedback_id": self.feedback_id,
             "post_url": self.post_url,
 
             # ── 3. CONTENT ──
@@ -313,6 +314,7 @@ class PostData:
 
             # ── 5. AUTHOR ──
             "author_name": self.author.name,
+            "author_id": self.author.user_id,
             "author_profile_url": self.author.profile_url,
 
             # ── 6. ENGAGEMENT ──
@@ -413,6 +415,7 @@ class PostData:
             # ── POST IDENTITY ──
             self.post_code,
             self.post_id,
+            self.feedback_id,
             self.post_url,
             # ── CONTENT ──
             self.post_type,
@@ -426,6 +429,7 @@ class PostData:
             self.created_at,
             # ── AUTHOR ──
             self.author.name,
+            self.author.user_id,
             self.author.profile_url,
             # ── ENGAGEMENT ──
             self.reactions.total,
@@ -508,6 +512,7 @@ EXCEL_HEADERS = [
     # ── POST IDENTITY ──
     "Post Code",             # POST_001_xxx (matches GDrive folder)
     "Post ID",
+    "Feedback ID",
     "Post URL",
     # ── CONTENT ──
     "Post Type",             # photo, video, reel, album, etc.
@@ -521,6 +526,7 @@ EXCEL_HEADERS = [
     "Created At (ISO)",
     # ── AUTHOR ──
     "Author Name",
+    "Author ID",
     "Author Profile URL",
     # ── ENGAGEMENT ──
     "Total Reactions",
