@@ -133,6 +133,14 @@ def extract_story_nodes(cleaned_data: list[dict]) -> tuple[list[dict], Optional[
             page_info = block["page_info"]
             if page_info.get("has_next_page") or page_info.get("end_cursor"):
                 next_cursor = page_info.get("end_cursor")
+        
+        # Fallback: find page_info recursively anywhere in the block
+        if not next_cursor:
+            page_info = _find_nested_value(block, "page_info")
+            if page_info and isinstance(page_info, dict):
+                if page_info.get("has_next_page") or page_info.get("end_cursor"):
+                    next_cursor = page_info.get("end_cursor")
+                    
     return story_nodes, next_cursor
 
 
