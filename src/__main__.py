@@ -44,7 +44,8 @@ async def main() -> None:
         cookie_str = actor_input.get("cookies", "").strip()
         fb_dtsg = actor_input.get("fbDtsg", "").strip()
         max_posts = actor_input.get("maxPosts", 0)
-        include_comments = actor_input.get("includeComments", False)
+        scrape_mode = actor_input.get("scrapeMode", "posts")
+        include_comments = scrape_mode in ("comments", "both")
         include_media = actor_input.get("includeMedia", True)
         min_cooldown = actor_input.get("minCooldownSeconds", 3)
         max_cooldown = actor_input.get("maxCooldownSeconds", 15)
@@ -218,7 +219,20 @@ async def main() -> None:
         async def on_post_scraped(post, total, limit):
             """Callback — push to dataset + add to Excel + save images + upload to GDrive."""
             all_posts.append(post)
-            await Actor.push_data(post.to_dataset_dict())
+            
+            if scrape_mode == "comments":
+                for comment in post.comments:
+                    await Actor.push_data({
+                        "post_id": post.post_id,
+                        "post_url": post.post_url,
+                        "comment_author": comment.author_name,
+                        "comment_text": comment.text,
+                        "comment_reactions": comment.reaction_count,
+                        "replies_count": len(comment.replies),
+                        "scraped_at": post.scraped_at
+                    })
+            else:
+                await Actor.push_data(post.to_dataset_dict())
 
             if excel_exporter:
                 excel_exporter.add_post(post)
@@ -300,8 +314,14 @@ async def main() -> None:
         if excel_exporter and all_posts:
             log.info(f"\n📊 Generating Excel file...")
 
-            if include_comments:
+            if scrape_mode in ("comments", "both"):
                 excel_exporter.add_comments_sheet(all_posts)
+
+            if scrape_mode == "comments" and excel_exporter._workbook.sheetnames:
+                # Make Comments sheet active
+                if "Comments" in excel_exporter._workbook.sheetnames:
+                    idx = excel_exporter._workbook.sheetnames.index("Comments")
+                    excel_exporter._workbook.active = idx
 
             excel_bytes = excel_exporter.save_to_bytes()
             source_name = scraper.get_source_name() or entity_id
