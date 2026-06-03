@@ -412,8 +412,9 @@ class PostScraper:
             source_name=self._source_name,
         )
 
-        # Populate shared post detailed fields
+        # ── SHARED POST: fetch full data by visiting the shared post URL ──
         if is_shared and shared_details:
+            # First populate from stub data (URL, date, author from attached_story)
             post.shared_post_id = shared_details.get("shared_post_id", "")
             post.shared_post_url = shared_details.get("shared_post_url", "")
             post.shared_post_type = shared_details.get("shared_post_type", "")
@@ -423,27 +424,109 @@ class PostScraper:
             post.shared_post_created_at = shared_details.get("shared_post_created_at", "")
             post.shared_post_author_name = shared_details.get("shared_post_author_name", "")
             post.shared_post_author_url = shared_details.get("shared_post_author_url", "")
-            post.shared_post_reaction_count = shared_details.get("shared_post_reaction_count", 0)
-            post.shared_post_comment_count = shared_details.get("shared_post_comment_count", 0)
-            post.shared_post_share_count = shared_details.get("shared_post_share_count", 0)
-            post.shared_post_media_count = shared_details.get("shared_post_media_count", 0)
-            post.shared_post_media_urls = shared_details.get("shared_post_media_urls", "")
-            post.shared_post_link_title = shared_details.get("shared_post_link_title", "")
-            post.shared_post_link_domain = shared_details.get("shared_post_link_domain", "")
-            post.shared_post_poll_question = shared_details.get("shared_post_poll_question", "")
-            post.shared_post_poll_options = shared_details.get("shared_post_poll_options", "")
-            # Convert media dicts to MediaItem objects
-            sp_media = shared_details.get("shared_post_media", [])
-            post.shared_post_media = [
-                MediaItem(
-                    media_id=m.get("media_id", ""),
-                    type=m.get("type", "photo"),
-                    url=m.get("url", ""),
-                    thumbnail_url=m.get("thumbnail_url", ""),
-                    width=m.get("width"),
-                    height=m.get("height"),
-                ) for m in sp_media
-            ]
+
+            # Now fetch the FULL shared post by visiting its URL
+            shared_post_url = shared_details.get("shared_post_url", "")
+            if shared_post_url:
+                log.info(f"  🔗 Opening shared post URL to get full data...")
+                full_shared_node = await self.engine.fetch_single_post(shared_post_url)
+
+                if full_shared_node:
+                    # Re-extract ALL fields from the full Story node
+                    # — this is exactly the same extraction as a regular post
+                    sp_text = extract_post_text(full_shared_node)
+                    sp_post_id = extract_post_id(full_shared_node)
+                    sp_timestamp, sp_created_at, sp_date, sp_time = extract_creation_time(full_shared_node)
+                    sp_author = extract_author_info(full_shared_node)
+                    sp_permalink = extract_permalink(full_shared_node)
+                    sp_comment_count = extract_comment_count(full_shared_node)
+                    sp_share_count = extract_share_count(full_shared_node)
+                    sp_reactions = extract_reaction_breakdown(full_shared_node)
+                    sp_post_type = detect_post_type(full_shared_node)
+                    sp_urls, sp_link_title, sp_link_desc, sp_link_domain = extract_shared_urls(full_shared_node)
+                    sp_poll_question, sp_poll_options = extract_poll_data(full_shared_node)
+
+                    # Overwrite with full data (only if we got something)
+                    if sp_text:
+                        post.shared_post_text = sp_text
+                    if sp_post_id:
+                        post.shared_post_id = sp_post_id
+                    if sp_created_at:
+                        post.shared_post_created_at = sp_created_at
+                        post.shared_post_date = sp_date
+                        post.shared_post_time = sp_time
+                    if sp_author.get("name"):
+                        post.shared_post_author_name = sp_author["name"]
+                        post.shared_post_author_url = sp_author.get("profile_url", "")
+                        post.shared_from_name = sp_author["name"]
+                        post.shared_from_url = sp_author.get("profile_url", "")
+                    if sp_permalink:
+                        post.shared_post_url = sp_permalink
+                    if sp_post_type:
+                        post.shared_post_type = sp_post_type
+
+                    # Engagement — always overwrite (the full node has the real numbers)
+                    post.shared_post_reaction_count = sp_reactions.get("total", 0)
+                    post.shared_post_comment_count = sp_comment_count
+                    post.shared_post_share_count = sp_share_count
+
+                    # Links
+                    if sp_link_title:
+                        post.shared_post_link_title = sp_link_title
+                    if sp_link_domain:
+                        post.shared_post_link_domain = sp_link_domain
+
+                    # Poll
+                    if sp_poll_question:
+                        post.shared_post_poll_question = sp_poll_question
+                        post.shared_post_poll_options = " | ".join(sp_poll_options) if sp_poll_options else ""
+
+                    # Extract media from the full shared post
+                    if self.include_media:
+                        sp_media_items = await self.media_handler.extract_media(
+                            full_shared_node, f"shared_{post_id}"
+                        )
+                        if sp_media_items:
+                            post.shared_post_media = sp_media_items
+                            post.shared_post_media_count = len(sp_media_items)
+                            post.shared_post_media_urls = ", ".join(
+                                m.url for m in sp_media_items if m.url
+                            )
+
+                    log.info(
+                        f"  ✅ Shared post fully scraped: "
+                        f"{post.shared_post_reaction_count} reactions, "
+                        f"{post.shared_post_comment_count} comments, "
+                        f"{post.shared_post_share_count} shares, "
+                        f"{post.shared_post_media_count} media"
+                    )
+                else:
+                    log.warning(f"  ⚠️ Could not fetch full shared post data from URL")
+                    # Keep the stub data we already have from attached_story
+                    post.shared_post_reaction_count = shared_details.get("shared_post_reaction_count", 0)
+                    post.shared_post_comment_count = shared_details.get("shared_post_comment_count", 0)
+                    post.shared_post_share_count = shared_details.get("shared_post_share_count", 0)
+                    post.shared_post_media_count = shared_details.get("shared_post_media_count", 0)
+                    post.shared_post_media_urls = shared_details.get("shared_post_media_urls", "")
+                    post.shared_post_link_title = shared_details.get("shared_post_link_title", "")
+                    post.shared_post_link_domain = shared_details.get("shared_post_link_domain", "")
+                    post.shared_post_poll_question = shared_details.get("shared_post_poll_question", "")
+                    post.shared_post_poll_options = shared_details.get("shared_post_poll_options", "")
+                    sp_media = shared_details.get("shared_post_media", [])
+                    post.shared_post_media = [
+                        MediaItem(
+                            media_id=m.get("media_id", ""),
+                            type=m.get("type", "photo"),
+                            url=m.get("url", ""),
+                            thumbnail_url=m.get("thumbnail_url", ""),
+                            width=m.get("width"),
+                            height=m.get("height"),
+                        ) for m in sp_media
+                    ]
+
+                # Small delay to avoid rate limiting after fetching shared post
+                import asyncio
+                await asyncio.sleep(0.5)
 
         # Extract ALL media (photos, videos, reels, live, GIFs)
         if self.include_media:

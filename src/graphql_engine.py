@@ -281,6 +281,184 @@ class GraphQLEngine:
             log.error(f"Error resolving entity ID: {e}")
             return None
 
+    async def fetch_single_post(self, post_url: str) -> Optional[dict]:
+        """Fetch a single Facebook post by its permalink URL.
+        
+        Opens the post URL (like visiting it in a browser), parses the
+        embedded JSON data from the HTML, and returns the full Story node
+        with all engagement, text, and media data.
+        
+        This is used for shared posts — the timeline feed only includes a
+        stub for attached_story, so we visit the shared post URL directly
+        to get the full data.
+        
+        Args:
+            post_url: Full Facebook post permalink URL
+            
+        Returns:
+            A Story node dict with full data, or None if extraction failed
+        """
+        import re
+        
+        if not post_url:
+            return None
+            
+        log.info(f"  🔗 Fetching shared post: {post_url[:80]}...")
+        
+        try:
+            headers = get_base_headers(user_agent=self._user_agent)
+            self._total_requests += 1
+            response = await self._client.get(post_url, headers=headers)
+            
+            if response.status_code != 200:
+                log.warning(f"  ⚠️ Failed to fetch shared post: HTTP {response.status_code}")
+                return None
+            
+            text = response.text
+            self.proxy_manager.on_success()
+            
+            # Facebook embeds full post data in the HTML as JSON inside script tags.
+            # We look for Story nodes in the embedded data.
+            story_node = None
+            
+            # Strategy 1: Find JSON blocks with "result" containing Story data
+            # Facebook uses patterns like: {"require":[["...",{"__bbox":{"result":{"data":{"node":{...}}}}}]]}
+            # We search for story-like JSON objects
+            
+            # Extract all JSON objects from the HTML
+            json_candidates = []
+            
+            # Look for large JSON blocks in script tags
+            script_pattern = re.compile(r'<script[^>]*>\s*(.*?)\s*</script>', re.DOTALL)
+            for script_match in script_pattern.finditer(text):
+                script_content = script_match.group(1).strip()
+                if not script_content or len(script_content) < 100:
+                    continue
+                # Skip scripts that are clearly JS code, not JSON data
+                if script_content.startswith('(function') or script_content.startswith('var '):
+                    continue
+                    
+                # Try to find JSON objects containing story data
+                # Facebook often wraps data like: {"require":[["RelayPrefetchedStreamCache",...,{"__bbox":{"result":{"data":...}}}]]}
+                try:
+                    obj = json.loads(script_content)
+                    json_candidates.append(obj)
+                except json.JSONDecodeError:
+                    pass
+            
+            # Also look for data embedded in define() calls with __bbox
+            bbox_pattern = re.compile(r'"__bbox":\s*(\{.*?"result".*?\})\s*\}', re.DOTALL)
+            
+            # More targeted: look for Story nodes in the response
+            # Facebook embeds these as {"__typename":"Story","id":"...","comet_sections":...}
+            story_pattern = re.compile(
+                r'\{"__typename":"Story"[^}]*"post_id":"(\d+)".*?"comet_sections":\{',
+                re.DOTALL
+            )
+            
+            # Try a simpler approach: find all JSON objects that contain story data
+            # by looking for the key patterns we need
+            def _extract_story_from_obj(obj, depth=0):
+                """Recursively search a parsed JSON object for a Story node."""
+                if depth > 15 or not isinstance(obj, (dict, list)):
+                    return None
+                    
+                if isinstance(obj, dict):
+                    # Check if this is a Story node with the data we need
+                    if (obj.get("__typename") == "Story" 
+                        and obj.get("comet_sections") 
+                        and isinstance(obj.get("comet_sections"), dict)):
+                        # Verify it has substantive data (feedback section = engagement)
+                        cs = obj["comet_sections"]
+                        if cs.get("feedback") or cs.get("content"):
+                            return obj
+                    
+                    # Recurse into values
+                    for key, val in obj.items():
+                        result = _extract_story_from_obj(val, depth + 1)
+                        if result:
+                            return result
+                            
+                elif isinstance(obj, list):
+                    for item in obj:
+                        result = _extract_story_from_obj(item, depth + 1)
+                        if result:
+                            return result
+                return None
+            
+            # Search through parsed JSON candidates
+            for candidate in json_candidates:
+                story_node = _extract_story_from_obj(candidate)
+                if story_node:
+                    log.info(f"  ✅ Found full Story node from script tag JSON")
+                    break
+            
+            # If not found in clean JSON, try parsing fragmented JSON from the HTML
+            if not story_node:
+                # Look for the for(;;); prefixed JSON responses (SSR data)
+                for_pattern = re.compile(r'for\s*\(;;\)\s*;\s*(\{.+)', re.DOTALL)
+                for match in for_pattern.finditer(text):
+                    try:
+                        # Try to parse just enough
+                        raw = match.group(1)
+                        # Find matching closing brace
+                        depth_count = 0
+                        for i, ch in enumerate(raw):
+                            if ch == '{':
+                                depth_count += 1
+                            elif ch == '}':
+                                depth_count -= 1
+                                if depth_count == 0:
+                                    block = raw[:i+1]
+                                    obj = json.loads(block)
+                                    story_node = _extract_story_from_obj(obj)
+                                    if story_node:
+                                        log.info(f"  ✅ Found full Story node from for(;;) block")
+                                        break
+                                    break
+                    except (json.JSONDecodeError, Exception):
+                        continue
+                    if story_node:
+                        break
+            
+            # Fallback: parse embedded data from HTML data attributes and inline scripts
+            if not story_node:
+                # Try to find story data in require() calls
+                require_pattern = re.compile(
+                    r'"\{.*?\\?"__typename\\?":\\?"Story\\?".*?\}"',
+                    re.DOTALL
+                )
+                # Look for raw JSON-like blocks with Story data
+                raw_story_pattern = re.compile(
+                    r'"data"\s*:\s*\{\s*"node"\s*:\s*(\{[^<]+?"__typename"\s*:\s*"Story"[^<]+?\})\s*\}',
+                    re.DOTALL
+                )
+                for match in raw_story_pattern.finditer(text):
+                    try:
+                        candidate_text = match.group(1)
+                        # This might be truncated, try parsing
+                        obj = json.loads(candidate_text)
+                        if obj.get("__typename") == "Story" and obj.get("comet_sections"):
+                            story_node = obj
+                            log.info(f"  ✅ Found full Story node from raw HTML pattern")
+                            break
+                    except json.JSONDecodeError:
+                        continue
+            
+            if story_node:
+                log.info(f"  ✅ Shared post fetched successfully — "
+                         f"keys: {list(story_node.keys())[:10]}")
+                return story_node
+            else:
+                log.warning(f"  ⚠️ Could not extract Story node from shared post HTML "
+                           f"({len(text)} bytes)")
+                return None
+                
+        except Exception as e:
+            self._failed_requests += 1
+            log.warning(f"  ⚠️ Error fetching shared post: {e}")
+            return None
+
     async def auto_fetch_fb_dtsg(self) -> Optional[str]:
         """Auto-fetch the fb_dtsg CSRF token from Facebook.
         
