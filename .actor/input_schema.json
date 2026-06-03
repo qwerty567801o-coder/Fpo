@@ -3,16 +3,23 @@
   "description": "Configure the Facebook Posts Scraper to extract ALL post types from pages, groups, and profiles.",
   "type": "object",
   "schemaVersion": 1,
-  "required": ["targetUrl", "cookies"],
+  "required": ["cookies"],
   "properties": {
-    "targetUrl": {
-      "title": "Facebook URL",
+    "targetUrls": {
+      "title": "Facebook URLs (Bulk Input)",
       "type": "string",
-      "description": "URL of the Facebook page, group, or profile to scrape. Works with private content if your cookies have access.\n\nExamples:\n• Page: https://www.facebook.com/pagename\n• Group: https://www.facebook.com/groups/123456\n• Profile: https://www.facebook.com/profile.php?id=123456",
+      "description": "Paste multiple Facebook page, group, or profile URLs here — one per line. The scraper will process each one sequentially.\n\nExamples (paste all at once):\nhttps://www.facebook.com/pagename\nhttps://www.facebook.com/groups/123456\nhttps://www.facebook.com/profile.php?id=123456\nhttps://www.facebook.com/anotherpage\n\nYou can paste as many as you want — there is no limit!",
+      "editor": "textarea",
+      "prefill": "",
+      "sectionCaption": "Target URLs",
+      "sectionDescription": "Paste one or more Facebook URLs to scrape. Use the bulk box for multiple URLs (one per line), or the single box below for just one."
+    },
+    "targetUrl": {
+      "title": "Facebook URL (Single)",
+      "type": "string",
+      "description": "Single Facebook URL. Use the bulk box above to paste multiple URLs at once.\n\nExamples:\n• Page: https://www.facebook.com/pagename\n• Group: https://www.facebook.com/groups/123456\n• Profile: https://www.facebook.com/profile.php?id=123456",
       "editor": "textfield",
-      "prefill": "https://www.facebook.com/",
-      "sectionCaption": "Target",
-      "sectionDescription": "Which Facebook page, group, or profile to scrape"
+      "prefill": "https://www.facebook.com/"
     },
     "cookies": {
       "title": "Facebook Cookies",
