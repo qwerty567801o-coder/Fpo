@@ -158,7 +158,11 @@ def extract_post_text(node: dict) -> str:
 
 def extract_post_id(node: dict) -> str:
     """Extract post ID from a Story node."""
-    return node.get("post_id", "") or ""
+    post_id = node.get("post_id", "")
+    if not post_id:
+        # Fallback for nested post_id
+        post_id = _find_nested_value(node, "post_id")
+    return str(post_id) if post_id else ""
 
 
 def extract_feedback_id(node: dict) -> str:

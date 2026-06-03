@@ -216,6 +216,7 @@ class PostScraper:
 
                 post_id = extract_post_id(node)
                 if not post_id:
+                    log.debug("  ⚠️ Skipping node: could not extract post_id")
                     continue
 
                 if post_id in self._seen_post_ids:
