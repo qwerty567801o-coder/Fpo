@@ -353,8 +353,8 @@ class PostScraper:
         # Life event
         life_event, life_event_type = extract_life_event(node)
 
-        # Shared post info
-        is_shared, shared_from_name, shared_from_url = extract_shared_post_info(node)
+        # Shared post info (full details)
+        is_shared, shared_from_name, shared_from_url, shared_details = extract_shared_post_info(node)
 
         # Poll data
         poll_question, poll_options = extract_poll_data(node)
@@ -411,6 +411,39 @@ class PostScraper:
             source_type=self.target_type,
             source_name=self._source_name,
         )
+
+        # Populate shared post detailed fields
+        if is_shared and shared_details:
+            post.shared_post_id = shared_details.get("shared_post_id", "")
+            post.shared_post_url = shared_details.get("shared_post_url", "")
+            post.shared_post_type = shared_details.get("shared_post_type", "")
+            post.shared_post_text = shared_details.get("shared_post_text", "")
+            post.shared_post_date = shared_details.get("shared_post_date", "")
+            post.shared_post_time = shared_details.get("shared_post_time", "")
+            post.shared_post_created_at = shared_details.get("shared_post_created_at", "")
+            post.shared_post_author_name = shared_details.get("shared_post_author_name", "")
+            post.shared_post_author_url = shared_details.get("shared_post_author_url", "")
+            post.shared_post_reaction_count = shared_details.get("shared_post_reaction_count", 0)
+            post.shared_post_comment_count = shared_details.get("shared_post_comment_count", 0)
+            post.shared_post_share_count = shared_details.get("shared_post_share_count", 0)
+            post.shared_post_media_count = shared_details.get("shared_post_media_count", 0)
+            post.shared_post_media_urls = shared_details.get("shared_post_media_urls", "")
+            post.shared_post_link_title = shared_details.get("shared_post_link_title", "")
+            post.shared_post_link_domain = shared_details.get("shared_post_link_domain", "")
+            post.shared_post_poll_question = shared_details.get("shared_post_poll_question", "")
+            post.shared_post_poll_options = shared_details.get("shared_post_poll_options", "")
+            # Convert media dicts to MediaItem objects
+            sp_media = shared_details.get("shared_post_media", [])
+            post.shared_post_media = [
+                MediaItem(
+                    media_id=m.get("media_id", ""),
+                    type=m.get("type", "photo"),
+                    url=m.get("url", ""),
+                    thumbnail_url=m.get("thumbnail_url", ""),
+                    width=m.get("width"),
+                    height=m.get("height"),
+                ) for m in sp_media
+            ]
 
         # Extract ALL media (photos, videos, reels, live, GIFs)
         if self.include_media:

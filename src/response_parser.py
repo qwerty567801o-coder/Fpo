@@ -1146,36 +1146,149 @@ def extract_life_event(node: dict) -> tuple[str, str]:
 # Shared Post
 # =============================================================================
 
-def extract_shared_post_info(node: dict) -> tuple[bool, str, str]:
+def extract_shared_post_info(node: dict) -> tuple[bool, str, str, dict]:
     """Extract information about shared/reposted content.
     
     Returns:
-        Tuple of (is_shared, shared_from_name, shared_from_url)
+        Tuple of (is_shared, shared_from_name, shared_from_url, shared_post_details)
+        shared_post_details is a dict with full data of the attached/shared post.
     """
+    shared_details = {}
     try:
         attached_story = node.get("attached_story")
         if attached_story and isinstance(attached_story, dict):
+            # Extract original poster info
+            shared_from_name = ""
+            shared_from_url = ""
             actors = attached_story.get("actors", [])
             if actors and len(actors) > 0:
-                return (
-                    True,
-                    actors[0].get("name", ""),
-                    actors[0].get("url", ""),
-                )
-            # Try comet_sections for the original story
-            content = attached_story.get("comet_sections", {}).get("content", {})
-            story = content.get("story", {})
-            actors = story.get("actors", [])
-            if actors and len(actors) > 0:
-                return (
-                    True,
-                    actors[0].get("name", ""),
-                    actors[0].get("url", ""),
-                )
-            return True, "", ""
-    except Exception:
-        pass
-    return False, "", ""
+                shared_from_name = actors[0].get("name", "")
+                shared_from_url = actors[0].get("url", "")
+            
+            # If actors not at top level, try comet_sections
+            if not shared_from_name:
+                content = attached_story.get("comet_sections", {}).get("content", {})
+                story = content.get("story", {})
+                inner_actors = story.get("actors", [])
+                if inner_actors and len(inner_actors) > 0:
+                    shared_from_name = inner_actors[0].get("name", "")
+                    shared_from_url = inner_actors[0].get("url", "")
+            
+            # Extract full details from the attached story
+            # Post ID
+            sp_id = extract_post_id(attached_story)
+            
+            # Permalink
+            sp_url = extract_permalink(attached_story)
+            
+            # Text
+            sp_text = extract_post_text(attached_story)
+            
+            # Type
+            sp_type = detect_post_type(attached_story)
+            # If the shared post itself has an attached_story, it's a re-share;
+            # classify by its own content instead
+            if sp_type == "shared_post":
+                sp_type = "status"
+                atts = attached_story.get("attachments") or []
+                for att in atts:
+                    media = (att.get("styles") or {}).get("attachment", {}).get("media", {})
+                    if media:
+                        sp_type = classify_media_type(media, attached_story)
+                        break
+            
+            # Date/time
+            sp_timestamp, sp_created_at, sp_date, sp_time = extract_creation_time(attached_story)
+            
+            # Engagement
+            sp_reactions = extract_reaction_breakdown(attached_story)
+            sp_comment_count = extract_comment_count(attached_story)
+            sp_share_count = extract_share_count(attached_story)
+            
+            # Media — extract URLs and types from attachments
+            sp_media_items = []
+            atts = attached_story.get("attachments") or []
+            for att in atts:
+                styles = att.get("styles") or {}
+                attachment = styles.get("attachment") or {}
+                media = attachment.get("media")
+                if media and isinstance(media, dict):
+                    media_type = classify_media_type(media, attached_story)
+                    if media_type == "photo":
+                        img = media.get("photo_image") or media.get("image") or {}
+                        if img.get("uri"):
+                            sp_media_items.append({
+                                "type": "photo",
+                                "url": img.get("uri", ""),
+                                "width": img.get("width"),
+                                "height": img.get("height"),
+                            })
+                    elif media_type in ("video", "reel", "live_video", "gif"):
+                        vid_url = media.get("playable_url_quality_hd") or media.get("playable_url") or ""
+                        thumb = media.get("preferred_thumbnail", {}).get("image", {}).get("uri", "")
+                        sp_media_items.append({
+                            "type": media_type,
+                            "url": vid_url,
+                            "thumbnail_url": thumb,
+                        })
+                
+                # Subattachments (album)
+                all_sub = attachment.get("all_subattachments", {}).get("nodes", [])
+                for sub in all_sub:
+                    media_node = sub.get("media") or {}
+                    if not media_node:
+                        continue
+                    m_type = classify_media_type(media_node, attached_story)
+                    if m_type == "photo":
+                        img = media_node.get("image") or media_node.get("photo_image") or {}
+                        if img.get("uri"):
+                            sp_media_items.append({
+                                "type": "photo",
+                                "url": img.get("uri", ""),
+                            })
+                    elif m_type in ("video", "reel", "live_video", "gif"):
+                        vid_url = media_node.get("playable_url_quality_hd") or media_node.get("playable_url") or ""
+                        sp_media_items.append({
+                            "type": m_type,
+                            "url": vid_url,
+                        })
+            
+            sp_media_urls = ", ".join(m.get("url", "") for m in sp_media_items if m.get("url"))
+            
+            # Links
+            sp_link_title = ""
+            sp_link_domain = ""
+            _, sp_link_title, _, sp_link_domain = extract_shared_urls(attached_story)
+            
+            # Poll
+            sp_poll_question, sp_poll_options = extract_poll_data(attached_story)
+            
+            shared_details = {
+                "shared_post_id": sp_id or "",
+                "shared_post_url": sp_url or "",
+                "shared_post_type": sp_type or "",
+                "shared_post_text": sp_text or "",
+                "shared_post_date": sp_date or "",
+                "shared_post_time": sp_time or "",
+                "shared_post_created_at": sp_created_at or "",
+                "shared_post_author_name": shared_from_name,
+                "shared_post_author_url": shared_from_url,
+                "shared_post_reaction_count": sp_reactions.get("total", 0),
+                "shared_post_comment_count": sp_comment_count,
+                "shared_post_share_count": sp_share_count,
+                "shared_post_media_count": len(sp_media_items),
+                "shared_post_media_urls": sp_media_urls,
+                "shared_post_media": sp_media_items,
+                "shared_post_link_title": sp_link_title or "",
+                "shared_post_link_domain": sp_link_domain or "",
+                "shared_post_poll_question": sp_poll_question or "",
+                "shared_post_poll_options": " | ".join(sp_poll_options) if sp_poll_options else "",
+            }
+            
+            return True, shared_from_name, shared_from_url, shared_details
+    except Exception as e:
+        log.warning(f"⚠️ Error extracting shared post details: {e}")
+    return False, "", "", shared_details
 
 
 # =============================================================================

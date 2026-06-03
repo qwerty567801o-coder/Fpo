@@ -118,6 +118,27 @@ class PostData:
     shared_from_name: str = ""
     shared_from_url: str = ""
 
+    # Shared post detailed data (populated when is_shared_post=True)
+    shared_post_id: str = ""
+    shared_post_url: str = ""
+    shared_post_type: str = ""
+    shared_post_text: str = ""
+    shared_post_date: str = ""
+    shared_post_time: str = ""
+    shared_post_created_at: str = ""
+    shared_post_author_name: str = ""
+    shared_post_author_url: str = ""
+    shared_post_reaction_count: int = 0
+    shared_post_comment_count: int = 0
+    shared_post_share_count: int = 0
+    shared_post_media_count: int = 0
+    shared_post_media_urls: str = ""
+    shared_post_media: list = field(default_factory=list)
+    shared_post_link_title: str = ""
+    shared_post_link_domain: str = ""
+    shared_post_poll_question: str = ""
+    shared_post_poll_options: str = ""
+
     # Poll data
     poll_question: str = ""
     poll_options: list = field(default_factory=list)
@@ -308,6 +329,25 @@ class PostData:
             "is_shared_post": self.is_shared_post,
             "shared_from_name": self.shared_from_name,
             "shared_from_url": self.shared_from_url,
+            "shared_post_id": self.shared_post_id,
+            "shared_post_url": self.shared_post_url,
+            "shared_post_type": self.shared_post_type,
+            "shared_post_text": self.shared_post_text,
+            "shared_post_date": self.shared_post_date,
+            "shared_post_time": self.shared_post_time,
+            "shared_post_created_at": self.shared_post_created_at,
+            "shared_post_author_name": self.shared_post_author_name,
+            "shared_post_author_url": self.shared_post_author_url,
+            "shared_post_reaction_count": self.shared_post_reaction_count,
+            "shared_post_comment_count": self.shared_post_comment_count,
+            "shared_post_share_count": self.shared_post_share_count,
+            "shared_post_media_count": self.shared_post_media_count,
+            "shared_post_media_urls": self.shared_post_media_urls,
+            "shared_post_media": [m.to_dict() for m in self.shared_post_media],
+            "shared_post_link_title": self.shared_post_link_title,
+            "shared_post_link_domain": self.shared_post_link_domain,
+            "shared_post_poll_question": self.shared_post_poll_question,
+            "shared_post_poll_options": self.shared_post_poll_options,
 
             # ── 12. SPECIAL CONTENT ──
             "poll_question": self.poll_question,
@@ -392,6 +432,24 @@ class PostData:
             self.is_shared_post,
             self.shared_from_name,
             self.shared_from_url,
+            self.shared_post_id,
+            self.shared_post_url,
+            self.shared_post_type,
+            self.shared_post_text,
+            self.shared_post_date,
+            self.shared_post_time,
+            self.shared_post_created_at,
+            self.shared_post_author_name,
+            self.shared_post_author_url,
+            self.shared_post_reaction_count,
+            self.shared_post_comment_count,
+            self.shared_post_share_count,
+            self.shared_post_media_count,
+            self.shared_post_media_urls,
+            self.shared_post_link_title,
+            self.shared_post_link_domain,
+            self.shared_post_poll_question,
+            self.shared_post_poll_options,
             # ── SPECIAL CONTENT ──
             self.poll_question,
             self.poll_options_str,
@@ -465,6 +523,24 @@ EXCEL_HEADERS = [
     "Is Shared Post",
     "Shared From Name",
     "Shared From URL",
+    "Shared Post ID",
+    "Shared Post URL",
+    "Shared Post Type",
+    "Shared Post Text",
+    "Shared Post Date",
+    "Shared Post Time",
+    "Shared Post Created At",
+    "Shared Post Author",
+    "Shared Post Author URL",
+    "Shared Post Reactions",
+    "Shared Post Comments",
+    "Shared Post Shares",
+    "Shared Post Media Count",
+    "Shared Post Media URLs",
+    "Shared Post Link Title",
+    "Shared Post Link Domain",
+    "Shared Post Poll Question",
+    "Shared Post Poll Options",
     # ── SPECIAL CONTENT ──
     "Poll Question",
     "Poll Options",
