@@ -1,68 +1,67 @@
-# Facebook Posts Scraper — Apify Actor
+**Facebook Content Harvester — Apify Actor**
 
-🚀 **Unlimited** Facebook post scraper that works with **pages**, **groups**, and **profiles** — including **private** ones.
+🚀 Powerful, unrestricted extractor for Facebook posts across pages, communities, and personal profiles — including restricted and private access.
 
-Uses Facebook's internal GraphQL API (pure HTTP, no browser) for maximum speed and reliability, with **random cooldowns** to avoid detection.
+Leverages Facebook’s native GraphQL endpoints through direct HTTP requests for lightning-fast performance and rock-solid stability. Built-in random delays help maintain stealth during extended runs.
 
-## ✨ Features
+✨ Key Capabilities
 
-- **No post limit** — scrape thousands of posts with cursor-based pagination
-- **Private content** — access private groups/profiles via authenticated cookies
-- **All target types** — Pages, Groups, Profiles (auto-detected from URL)
-- **High-res photos** — extracts full-resolution images including albums with 5+ photos
-- **Reaction breakdown** — Like, Love, Haha, Wow, Sad, Angry, Care counts
-- **Comments & replies** — optional deep comment scraping with nested replies
-- **Excel export** — multi-sheet Excel with auto-splitting at row limits
-- **Anti-detection** — random cooldowns every 1-5 posts to avoid rate limiting
-- **Proxy support** — works with custom HTTP proxies
-- **No browser needed** — pure HTTP/GraphQL API, minimal resource usage
+- Truly unlimited scraping — pull thousands of posts using smart cursor pagination
+- Private & restricted access — works with authenticated sessions to view member-only groups and profiles
+- Universal targeting — automatically handles Pages, Groups, and Profiles from any valid link
+- Premium media — pulls original high-resolution photos, including full albums
+- Detailed reactions — breaks down counts for Like, Love, Haha, Wow, Sad, Angry, and Care
+- Optional deep comments — fetch comments and threaded replies when needed
+- Clean Excel output — multi-tab spreadsheet with automatic file splitting for large datasets
+- Stealth features — randomized pauses (1–5 posts) to minimize blocking risk
+- Proxy ready — supports custom HTTP proxies
+- Lightweight — pure API calls, no browser or heavy resources required
 
-## 🔑 How to Get Your Credentials
+🔑 Obtaining Your Session Data
 
-### Getting Cookies
+**Extracting Cookies**
+1. Log into Facebook in Chrome
+2. Open DevTools (F12)
+3. Navigate to Application → Cookies → www.facebook.com
+4. Copy these values:
+   - `c_user` (your user ID)
+   - `xs` (session token)
+   - `datr` (device identifier)
+   - `fr` (tracking token)
+5. Combine them as: `c_user=123456; xs=abc123; datr=def456; fr=ghi789`
 
-1. Open **Facebook** in Chrome and log in
-2. Press `F12` to open DevTools
-3. Go to **Application** tab → **Cookies** → `www.facebook.com`
-4. Copy these cookie values:
-   - `c_user` — your numeric user ID
-   - `xs` — session token
-   - `datr` — device token
-   - `fr` — tracking token
-5. Paste in this format: `c_user=123456; xs=abc123; datr=def456; fr=ghi789`
+**Getting the fb_dtsg Token**
+1. Keep DevTools open and switch to the Network tab
+2. Interact with Facebook (scroll or refresh)
+3. Filter requests by “graphql”
+4. Open any POST request → Payload section
+5. Copy the `fb_dtsg` value
 
-### Getting fb_dtsg Token
+📋 Compatible Link Formats
 
-1. With DevTools open, go to **Network** tab
-2. Click anything on Facebook (or refresh the page)
-3. Filter by `graphql` in the search bar
-4. Click any POST request → **Payload** tab
-5. Find `fb_dtsg` in the form data and copy its value
+| Type     | Example Links                              | Private Access |
+|----------|--------------------------------------------|----------------|
+| Page     | `https://www.facebook.com/PageName`        | Yes            |
+| Page     | `https://www.facebook.com/PageName/posts`  | Yes            |
+| Group    | `https://www.facebook.com/groups/123456`   | Yes (if member)|
+| Group    | `https://www.facebook.com/groups/name`     | Yes (if member)|
+| Profile  | `https://www.facebook.com/profile.php?id=123` | Yes (if friend)|
+| Profile  | `https://www.facebook.com/username`        | Yes (if friend)|
 
-## 📋 Supported URL Formats
+> **Note**: Private content is accessible as long as the account tied to your cookies has permission to view it.
 
-| Type | URL Format | Private? |
-|------|-----------|----------|
-| Page | `https://www.facebook.com/PageName` | ✅ |
-| Page | `https://www.facebook.com/PageName/posts` | ✅ |
-| Group | `https://www.facebook.com/groups/123456` | ✅ (if member) |
-| Group | `https://www.facebook.com/groups/groupname` | ✅ (if member) |
-| Profile | `https://www.facebook.com/profile.php?id=123` | ✅ (if friend) |
-| Profile | `https://www.facebook.com/username` | ✅ (if friend) |
+⚙️ Input Parameters
 
-> **Private content**: Works as long as the account whose cookies you provide has access to that page/group/profile.
+| Field              | Required | Default      | Description |
+|--------------------|----------|--------------|-----------|
+| targetUrl          | Yes      | —            | Facebook page/group/profile link |
+| cookies            | Yes      | —            | Full cookie string from your browser |
+| fbDtsg             | Yes      | —            | CSRF token (`fb_dtsg`) |
+| maxPosts           | No       | 0 (unlimited)| Maximum number of posts to collect |
+| includeComments    | No       | false        | Enable full comment + reply scraping |
+| includeMedia       | No       | true         | Download photo and video URLs |
 
-## ⚙️ Input Configuration
-
-| Field | Required | Default | Description |
-|-------|----------|---------|-------------|
-| `targetUrl` | ✅ | — | Facebook page/group/profile URL |
-| `cookies` | ✅ | — | Cookie string from browser |
-| `fbDtsg` | ✅ | — | CSRF token from Facebook |
-| `maxPosts` | ❌ | `0` (unlimited) | Max posts to scrape |
-| `includeComments` | ❌ | `false` | Scrape comments + replies |
-| `includeMedia` | ❌ | `true` | Extract photo/video URLs |
-| `skipReels` | ❌ | `true` | Skip reel/video posts |
+Ready to extract rich Facebook data at scale with maximum reliability and minimal footprint| `skipReels` | ❌ | `true` | Skip reel/video posts |
 | `minBatchSize` | ❌ | `1` | Min posts before cooldown |
 | `maxBatchSize` | ❌ | `5` | Max posts before cooldown |
 | `minCooldownSeconds` | ❌ | `3` | Min cooldown duration |
